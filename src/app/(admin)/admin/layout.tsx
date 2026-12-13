@@ -9,6 +9,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { verifySessionCookie } from "@/lib/admin/session";
 import { COOKIE_ADMIN_SESSION } from "@/lib/config/constants";
 import { getPrisma } from "@/lib/db/prisma";
+import { getEnv } from "@/lib/config/env";
 
 export const metadata: Metadata = {
   title: "Pryx Aff — Bảng điều khiển",
@@ -39,10 +40,11 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     redirect("/login?next=" + encodeURIComponent("/admin"));
   }
 
+  const base = new URL(getEnv().APP_BASE_URL);
   return (
     <ToastProvider>
       <HtmlLang lang="vi" />
-      <AdminShell email={userEmail}>{children}</AdminShell>
+      <AdminShell email={userEmail} publicOrigin={base.protocol === "https:" ? base.origin : ""}>{children}</AdminShell>
     </ToastProvider>
   );
 }

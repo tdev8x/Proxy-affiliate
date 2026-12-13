@@ -22,6 +22,7 @@ import { isServedUrl, isUrlHashIntact } from "@/lib/rotator/url-hash";
 import { isWithinWindow, matchesTags } from "@/lib/rotator/window";
 import { getSettings } from "@/lib/settings/read";
 import { resolveVisitor } from "@/lib/visitor/identity";
+import { requiresSecureCookie } from "@/lib/config/cookie-transport";
 import { touchVisitorSession } from "@/lib/visitor/session";
 
 export const dynamic = "force-dynamic";
@@ -142,7 +143,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const resolvedVisitor = resolveVisitor(
       request.headers.get("cookie"),
-      getEnv().NODE_ENV === "production",
+      requiresSecureCookie(request.headers),
     );
     identityHeaders =
       resolvedVisitor.setCookie === null

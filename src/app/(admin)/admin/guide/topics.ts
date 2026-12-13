@@ -20,7 +20,7 @@ export const topics: Topic[] = [
       ["Thêm sản phẩm đầu tiên", "Mở Kho liên kết → Tạo liên kết. Chọn chiến dịch trên, nhập nhãn, URL affiliate đầy đủ và nền tảng. Để trống Quốc gia, đặt trọng số 100, giữ Hoạt động rồi lưu."],
       ["Kiểm tra phân phối", "Nếu đã bật chia tách nền tảng trong Cấu hình, vào Nền tảng và kiểm tra nền tảng vừa chọn đang bật với trọng số lớn hơn 0."],
       ["Thử đường dẫn", "Trong Chiến dịch, nhấn biểu tượng sao chép cạnh /r/uu-dai-he. Mở địa chỉ vừa chép bằng trình duyệt, giữ tab hiển thị cho đến khi đến đúng sản phẩm. Vào Nhật ký click và lọc theo chiến dịch để đối chiếu."],
-      ["Chia sẻ đúng địa chỉ", "Nút sao chép dùng địa chỉ của trang quản trị đang mở. Nếu đang vào qua SSH, hãy đổi localhost hoặc 127.0.0.1 thành tên miền HTTPS đã cấu hình. Giữ nguyên phần /r/uu-dai-he và thử trên thiết bị khác trước khi đăng."],
+      ["Chia sẻ đúng địa chỉ", "Nút sao chép dùng tên miền HTTPS trong APP_BASE_URL, kể cả khi bạn quản trị qua Tailscale hoặc SSH. Khi chưa cấu hình tên miền HTTPS, nút dùng địa chỉ đang mở. Kiểm tra tên miền và thử /r/uu-dai-he trên thiết bị khác trước khi đăng."],
     ],
     tip: "Dùng Ctrl + K hoặc ⌘ + K để tìm nhanh một trang quản trị. Trên điện thoại, mở menu ở góc trái. Nút mũi tên vòng ở góc phải tải lại dữ liệu.",
   },

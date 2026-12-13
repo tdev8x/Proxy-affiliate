@@ -57,6 +57,7 @@ services:
       DATABASE_URL: *database
       REDIS_URL: redis://redis:6379
       APP_BASE_URL: ${APP_BASE_URL:?run init.sh}
+      TAILSCALE_HTTP_HOSTS: ${TAILSCALE_HTTP_HOSTS:-}
       LINK_TOKEN_SECRET: ${LINK_TOKEN_SECRET:?run init.sh}
       VISITOR_COOKIE_SECRET: ${VISITOR_COOKIE_SECRET:?run init.sh}
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?run init.sh}

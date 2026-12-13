@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 
 import { getClientIp, ipRateLimitKeyPart } from "@/lib/anti-spam/context";
 import { attemptLogin } from "@/lib/admin/login";
-import { getEnv } from "@/lib/config/env";
+import { requiresSecureCookie } from "@/lib/config/cookie-transport";
 
 import type { LoginState } from "./login-state";
 import { sanitizeNext } from "./next-path";
@@ -58,9 +58,9 @@ export async function loginAction(_prevState: LoginState, formData: FormData): P
 
   const headerBag = await headers();
   const ipPart = ipRateLimitKeyPart(getClientIp(headerBag).ip);
-  const isProduction = getEnv().NODE_ENV === "production";
+  const secure = requiresSecureCookie(headerBag);
 
-  const outcome = await attemptLogin(email, password, { ipPart, isProduction });
+  const outcome = await attemptLogin(email, password, { ipPart, isProduction: secure });
 
   if (outcome.status === "ok") {
     const cookieStore = await cookies();
@@ -88,7 +88,7 @@ export async function loginAction(_prevState: LoginState, formData: FormData): P
         name: lastEmail.name,
         value: lastEmailValue,
         httpOnly: lastEmail.httpOnly,
-        secure: lastEmail.secure,
+        secure: secure || lastEmail.secure,
         sameSite: "lax",
         path: "/",
         maxAge: lastEmail.maxAge,

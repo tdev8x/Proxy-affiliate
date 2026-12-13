@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { navigation, Sidebar } from "./Sidebar";
+import { PublicOrigin } from "./RouteCopy";
 
 function fold(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
@@ -60,7 +61,7 @@ function QuickNavigation() {
   );
 }
 
-export function AdminShell({ email, children }: { email: string; children: ReactNode }) {
+export function AdminShell({ email, publicOrigin, children }: { email: string; publicOrigin: string; children: ReactNode }) {
   const pathname = usePathname();
   const current = navigation.find((item) => item.href === pathname);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -101,7 +102,9 @@ export function AdminShell({ email, children }: { email: string; children: React
             <Icon name="refresh" className={pending ? "animate-spin" : undefined} />
           </button>
         </header>
-        <main id="main" key={pathname} className="admin-content mx-auto w-full max-w-[1620px] p-4 sm:p-6 xl:p-8">{children}</main>
+        <main id="main" key={pathname} className="admin-content mx-auto w-full max-w-[1620px] p-4 sm:p-6 xl:p-8">
+          <PublicOrigin.Provider value={publicOrigin}>{children}</PublicOrigin.Provider>
+        </main>
       </div>
     </div>
   );

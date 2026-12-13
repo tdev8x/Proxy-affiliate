@@ -42,6 +42,16 @@ sudo cat runtime/web/setup-token
 
 Mở [trang thiết lập](http://localhost:3211/setup). Nhập token, email và mật khẩu từ 16 ký tự, tối đa 72 byte. Sau khi tạo OWNER, hệ thống xóa token và chuyển đến [đăng nhập](http://localhost:3211/login). Khi đã có quản trị viên, trang thiết lập đóng. Không gửi token qua chat hoặc đưa vào URL.
 
+## Truy cập qua Cloudflare Tunnel và Tailscale
+
+Giữ cổng Docker trên loopback nếu cả hai dịch vụ chạy trực tiếp trên cùng máy chủ. Mở đường dẫn gốc để vào Dashboard hoặc đăng nhập. Sau khi sửa `.env`, chạy `docker compose -p proxy-affiliate up -d --no-deps --no-build app`.
+
+- **Cloudflare Tunnel** — Khai báo tên miền công khai với dịch vụ HTTP `http://127.0.0.1:3211`, giữ nguyên Host gốc và đặt `APP_BASE_URL=https://aff.example.com` theo tên miền của bạn. Nút sao chép liên kết dùng địa chỉ HTTPS này ngay cả khi quản trị từ mạng riêng.
+- **Tailscale HTTPS** — Khi đã bật HTTPS trong tailnet, dùng `sudo tailscale serve --bg --https=3211 http://127.0.0.1:3211` rồi mở địa chỉ HTTPS mà lệnh trả về. Để trống `TAILSCALE_HTTP_HOSTS`.
+- **Tailscale TCP** — Nếu chưa bật HTTPS, dùng `sudo tailscale serve --bg --tcp=3211 tcp://127.0.0.1:3211`. Đặt `TAILSCALE_HTTP_HOSTS` bằng IP Tailscale kèm cổng, ví dụ `100.100.10.20:3211`. Có thể thêm tên MagicDNS đầy đủ kèm cổng, cách nhau bằng dấu phẩy. Chỉ các địa chỉ đã khai báo mới nhận cookie qua HTTP nội bộ. Đường truyền sử dụng mạng riêng Tailscale, trình duyệt vẫn báo HTTP. Chỉ dùng trên thiết bị và máy chủ tin cậy vì cookie có thể được gửi đến các dịch vụ khác cùng tên máy.
+
+Kiểm tra bằng `tailscale serve status`. Để chuyển từ TCP sang HTTPS, tắt riêng cổng đó bằng `sudo tailscale serve --tcp=3211 off`, bỏ danh sách HTTP trong `.env`, tạo lại dịch vụ app và bật Serve HTTPS. Không dùng Funnel cho cổng quản trị.
+
 ## Cấu hình và nâng cấp
 
 - `init.sh` tạo `.env` với quyền 600. Tệp giữ khóa ký, thông tin PostgreSQL, URL, cổng và UID/GID. Mật khẩu quản trị được lưu dưới dạng hash bcrypt trong PostgreSQL. Chạy lại script giữ nguyên `.env`.

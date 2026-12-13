@@ -40,6 +40,18 @@ const envSchema = z.object({
     error: "must be a valid absolute http(s) URL",
   }),
   APP_PORT: optionalInteger(1, 65535, 3000),
+  TAILSCALE_HTTP_HOSTS: z.string().default("").transform(value =>
+    value.split(",").map(host => host.trim().toLowerCase()).filter(Boolean)
+  ).pipe(z.array(z.string().refine(host => {
+    try {
+      const url = new URL("http://" + host);
+      if (url.host !== host || !url.port || url.port === "0") return false;
+      return /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(url.hostname)
+        || /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname);
+    } catch {
+      return false;
+    }
+  }, { error: "expected a Tailscale IP or MagicDNS name with port" }))),
   NODE_ENV: z.preprocess(
     blankToUndefined,
     z.enum(["development", "test", "production"]).default("development"),
