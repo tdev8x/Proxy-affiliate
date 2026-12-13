@@ -22,6 +22,7 @@ Một chiến dịch có một địa chỉ cố định dạng `/r/<slug>`. Qu�
 | Trang chuyển tiếp | Tạm dừng bộ đếm khi tab bị ẩn. Hỗ trợ chuyển trực tiếp hoặc xác nhận bằng token dùng một lần. |
 | Dashboard | Theo dõi lượt truy cập được chấp nhận, bị từ chối và xu hướng theo ngày giờ Việt Nam. |
 | Quản trị | Tra cứu nhật ký, kiểm tra hoạt động quản trị, cấu hình nền tảng và giới hạn lưu lượng. |
+| Hướng dẫn | Tra cứu 14 chủ đề bằng tiếng Việt, tìm kiếm không dấu và mở trực tiếp màn hình cần thao tác. |
 
 Các số liệu phản ánh sự kiện hệ thống ghi nhận khi xử lý truy cập. Đơn hàng và hoa hồng cần được đối soát tại nền tảng affiliate.
 
@@ -48,7 +49,7 @@ Sau khi PostgreSQL sẵn sàng, `migrate` cập nhật schema, bổ sung thiết
 1. Nếu dùng VPS, mở đường hầm từ máy cá nhân bằng `ssh -L 3211:127.0.0.1:3211 user@host`. Giữ phiên SSH mở.
 2. Trên máy chủ, chạy `cd ~/proxy-affiliate && sudo cat runtime/web/setup-token`.
 3. Vào [trang thiết lập](http://localhost:3211/setup), nhập token, email và mật khẩu ít nhất 16 ký tự, tối đa 72 byte.
-4. [Đăng nhập](http://localhost:3211/login), tạo chiến dịch, thêm đích và kiểm tra đường dẫn `/r/<slug>`.
+4. [Đăng nhập](http://localhost:3211/login), chọn **Hướng dẫn** dưới **Cấu hình** và làm theo [Bắt đầu nhanh](http://localhost:3211/admin/guide#bat-dau) để tạo chiến dịch, thêm đích và kiểm tra đường dẫn `/r/<slug>`.
 
 Token chỉ dùng để tạo tài khoản đầu tiên. Ứng dụng xóa token sau khi lưu tài khoản và đóng trang thiết lập. Tệp `.env` giữ cấu hình dịch vụ và khóa ký. Giữ kín cả hai tệp.
 

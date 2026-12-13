@@ -14,6 +14,7 @@ export const navigation = [
   { group: "Giám sát", label: "Khách truy cập", href: "/admin/visitors", icon: "visitors" },
   { group: "Giám sát", label: "Chống bot", href: "/admin/security", icon: "security" },
   { group: "Hệ thống", label: "Cấu hình", href: "/admin/settings", icon: "settings" },
+  { group: "Hệ thống", label: "Hướng dẫn", href: "/admin/guide", icon: "guide" },
   { group: "Hệ thống", label: "Lịch sử quản trị", href: "/admin/audit", icon: "audit" },
   { group: "Hệ thống", label: "Thông báo", href: "/admin/changelog", icon: "changelog" },
 ] satisfies { group: string; label: string; href: string; icon: IconName }[];

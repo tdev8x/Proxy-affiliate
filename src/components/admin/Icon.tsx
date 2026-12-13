@@ -5,6 +5,7 @@ const paths = {
   logs: "M2 12h5l3-9 4 18 3-9h5",
   visitors: "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 1 0 0 7ZM16 3a3.5 3.5 0 0 1 0 7m2 5c3 1 4 3 4 6",
   security: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6l8-3ZM8.5 12l2.5 2.5 4.5-5",
+  guide: "M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5Q17 3 12 6v15M5 9l4 1m6 0 4-1",
   settings: "M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9M6 4h4v4H6zM14 10h4v4h-4zM8 16h4v4H8z",
   platforms: "M12 3l10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5",
   audit: "M3 4v5h5M3 9a9 9 0 1 1 0 6m9-8v5l3 2",
