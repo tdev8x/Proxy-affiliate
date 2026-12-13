@@ -1,7 +1,7 @@
 import { PageHeader } from "@/components/admin/PageHeader";
 import { Guide } from "./Guide";
 
-export const metadata = { title: "Hướng dẫn sử dụng | Pryx Aff" };
+export const metadata = { title: "Hướng dẫn sử dụng | Proxy Affiliate" };
 
 export default function GuidePage() {
   return (

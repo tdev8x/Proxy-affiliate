@@ -37,6 +37,7 @@ FROM base AS app
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --chown=node:node public/proxyaff.svg public/proxyaff-mark.svg ./public/
 COPY --from=deps --chown=node:node /app/node_modules/.prisma/client ./node_modules/.prisma/client
 USER node
 EXPOSE 3000

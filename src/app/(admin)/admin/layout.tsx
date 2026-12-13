@@ -12,9 +12,9 @@ import { getPrisma } from "@/lib/db/prisma";
 import { getEnv } from "@/lib/config/env";
 
 export const metadata: Metadata = {
-  title: "Pryx Aff — Bảng điều khiển",
+  title: "Proxy Affiliate — Bảng điều khiển",
   description:
-    "Bảng điều khiển quản trị Pryx Aff — vận hành, phân tích và giám sát hệ thống affiliate.",
+    "Bảng điều khiển quản trị Proxy Affiliate — vận hành, phân tích và giám sát hệ thống affiliate.",
 };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {

@@ -8,6 +8,9 @@
 !.eslintrc.json
 !docker/
 !docker/bootstrap.ts
+!public/
+!public/proxyaff.svg
+!public/proxyaff-mark.svg
 !src/
 !src/**
 !prisma/

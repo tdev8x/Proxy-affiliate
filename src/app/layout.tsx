@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Affiliate Rotator",
+  title: "Proxy Affiliate | TDev Team",
+  icons: { icon: "/proxyaff-mark.svg" },
 };
 
 export default function RootLayout({

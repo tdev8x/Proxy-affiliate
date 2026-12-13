@@ -9,6 +9,7 @@ const root = dirname(here);
 const out = join(here, "aff-tool");
 const files = new Map();
 for (const file of [
+  "public/proxyaff.svg", "public/proxyaff-mark.svg",
   "package.json", "package-lock.json", "tsconfig.json", "next.config.ts", "postcss.config.mjs",
   "tailwind.config.ts", ".eslintrc.json", "prisma/schema.prisma", "prisma/seed-config.ts", "docker/bootstrap.ts",
 ]) files.set(file, file);

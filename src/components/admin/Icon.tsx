@@ -1,3 +1,5 @@
+import Image from "next/image";
+
 const paths = {
   overview: "M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z",
   campaigns: "M3 10v4a2 2 0 0 0 2 2h4l10 4V4L9 8H5a2 2 0 0 0-2 2ZM9 8v8m-4 0 1 5h4l-1-5m13-6v4",
@@ -42,13 +44,14 @@ export function Icon({ name, size = 18, className }: { name: IconName; size?: nu
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <span className="inline-flex items-center gap-2.5 whitespace-nowrap text-xl font-bold tracking-tight" aria-label="Pryx Aff">
-      <svg aria-hidden="true" width="33" height="33" viewBox="0 0 36 36" fill="none">
-        <rect width="36" height="36" rx="10" className="fill-accent" />
-        <path d="M7 25 20 12H10l4-4h15v15l-4 4V16L13 28H7Z" fill="#0b1919" />
-        <path d="M17 28h5l-2.5-3Z" fill="#0b1919" />
-      </svg>
-      {!compact && <span>Pryx<span className="text-accent"> Aff</span></span>}
-    </span>
+    <Image
+      src={compact ? "/proxyaff-mark.svg" : "/proxyaff.svg"}
+      width={compact ? 156 : 917}
+      height={compact ? 156 : 168}
+      alt="TDEV × Proxy Affiliate"
+      className={compact ? "h-auto w-[34px]" : "h-auto w-full max-w-[330px]"}
+      priority
+      unoptimized
+    />
   );
 }

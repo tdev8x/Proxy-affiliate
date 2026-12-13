@@ -22,9 +22,9 @@ export const navigation = [
 export function Sidebar({ email, compact, close }: { email: string; compact: boolean; close?: () => void }) {
   const pathname = usePathname();
   return (
-    <aside className="rail flex h-full flex-col bg-surface" aria-label="Quản trị Pryx Aff">
+    <aside className="rail flex h-full flex-col bg-surface" aria-label="Quản trị Proxy Affiliate">
       <div className="flex h-16 shrink-0 items-center justify-between px-5">
-        <Link href="/admin" onClick={close} aria-label="Pryx Aff" className="flex"><Brand compact={compact} /></Link>
+        <Link href="/admin" onClick={close} aria-label="Proxy Affiliate" className="flex min-w-0 max-w-[205px] items-center"><Brand compact={compact} /></Link>
         {close && <button className="icon-button" onClick={close} aria-label="Đóng menu"><Icon name="close" /></button>}
       </div>
       <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" aria-label="Điều hướng quản trị">
