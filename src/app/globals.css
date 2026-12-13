@@ -1,0 +1,114 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :where(.admin-shell, .login-shell) {
+    color-scheme: dark;
+    font-family: theme(fontFamily.sans);
+    -webkit-font-smoothing: antialiased;
+    scrollbar-color: #465464 transparent;
+  }
+  :where(.admin-shell, .login-shell) :focus-visible { outline: 2px solid theme(colors.accent.DEFAULT); outline-offset: 3px; }
+  :where(.admin-shell, .login-shell) :is(input,textarea,select) { min-width: 0; }
+  :where(.admin-shell, .login-shell) :is(button, a, input, textarea, select) { touch-action: manipulation; }
+  :where(.admin-shell, .login-shell) ::selection { background: #29554c; color: #fff; }
+  body:has(.admin-shell dialog[open]) { overflow: hidden; }
+  :where(.admin-shell) dialog::backdrop { background: #02060bb8; backdrop-filter: blur(4px); }
+  :where(.admin-shell) dialog:not(.drawer) { max-height: 88dvh; box-shadow: 0 30px 90px #0007; }
+  .admin-content :target { scroll-margin-top: 5.25rem; }
+}
+
+@layer components {
+  .icon-button {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-raised hover:text-content;
+  }
+  .rail-link {
+    @apply my-0.5 flex h-[42px] items-center gap-3 whitespace-nowrap rounded-[10px] px-3 text-sm font-medium text-content-muted transition-colors hover:bg-surface-raised hover:text-content;
+  }
+  .rail-link[aria-current="page"] { @apply bg-accent-soft text-accent; }
+  .rail-link[aria-current="page"]:not(.justify-center)::after {
+    content: ""; @apply ml-auto h-1.5 w-1.5 rounded-full bg-accent;
+  }
+  .quick-dialog .rail-link:first-child { @apply bg-surface-raised text-content; }
+  .admin-content table th {
+    @apply border-y border-border bg-white/[.022] px-4 py-3 text-xs font-medium normal-case tracking-normal text-content-muted;
+  }
+  .admin-content table td { @apply border-b border-border px-4 py-3.5 text-[13px]; }
+  .admin-content table :is(th,td):first-child { @apply pl-5; }
+  .admin-content table :is(th,td):last-child { @apply pr-5; }
+  .admin-content tbody tr:last-child td { border-bottom: 0; }
+  .admin-content tbody tr:hover { background-color: #ffffff04; }
+  .rail nav, .admin-shell dialog, .admin-content .overflow-x-auto { scrollbar-width: thin; }
+  .admin-content .filter-panel { @apply rounded-card border border-border bg-surface p-4; }
+  .chart-empty {
+    background: radial-gradient(ellipse at center, #121820 12%, transparent 95%), radial-gradient(#364658 0.8px, transparent 1px) 0 0 / 15px 15px;
+  }
+  .traffic-bar {
+    width: min(56%, 42px);
+    min-height: 2px;
+    border-radius: 5px 5px 1px 1px;
+    background-image: linear-gradient(transparent, #0a182a55);
+    transform-origin: bottom;
+  }
+  .traffic-progress { transform-origin: left; }
+  .traffic-chart { container-type: inline-size; }
+  .chart-day { @apply absolute top-full whitespace-nowrap pt-2 text-[11px] tabular-nums text-content-subtle; }
+  .dense-days .chart-day.first-day { left: 0; }
+  .dense-days .chart-day.last-day { right: 0; }
+  .chart-tip {
+    @apply pointer-events-none absolute top-0 z-10 hidden whitespace-nowrap rounded-lg border border-border bg-surface-raised px-2 py-1.5 text-xs font-medium text-content shadow-lg group-hover:block group-focus-visible:block;
+  }
+  @container (max-width: 345px) {
+    .chart-day:not(.first-day,.last-day) { display: none; }
+    .chart-day.first-day { left: 0; }
+    .chart-day.last-day { right: 0; }
+  }
+}
+
+@media (max-height: 755px) {
+  .rail .rail-link { height: 38px; }
+  .rail .rail-heading { margin-block: 1rem .25rem; }
+}
+.login-shell {
+  background-image: radial-gradient(ellipse at 50% 20%, #16403566, transparent 55%), radial-gradient(#23313a 0.85px, transparent 1px);
+  background-size: auto, 22px 22px;
+}
+.admin-shell dialog:not(.drawer,.quick-dialog)[open] { width: min(94vw,36rem); max-height: 88dvh; }
+@media (max-width: 639px) {
+  .admin-shell :is(input, select, textarea), .login-shell input { font-size: 16px; }
+  .admin-content .responsive-table, .responsive-table tbody, .responsive-table tr { display: block; width: 100%; }
+  .responsive-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .responsive-table thead:has(button) { position: static; clip-path: none; width: auto; height: auto; display: block; }
+  .responsive-table thead th:has(button) { display: inline-block; padding: .25rem .75rem; border: 0; }
+  .responsive-table thead th:not(:has(button)) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .responsive-table thead tr:has(button) { border-bottom: 1px solid theme(colors.border.DEFAULT); background: theme(colors.surface.raised); }
+  .admin-content .responsive-table tbody td {
+    display: flex; justify-content: space-between; align-items: center; gap: .75rem;
+    padding: .45rem 1rem; border: none; white-space: normal; overflow-wrap: anywhere;
+  }
+  .responsive-table tbody td > * { min-width: 0; }
+  .responsive-table tbody td::before {
+    content: attr(data-label); font-size: 12px; color: theme(colors.content.muted); flex: none; max-width: 40%;
+  }
+  .responsive-table tbody tr { padding-block: .55rem; }
+  .responsive-table tbody tr + tr { border-top: 6px solid theme(colors.surface.sunken); }
+  .admin-content .responsive-table tbody td:last-child:has(button) { border-top: 1px solid theme(colors.border.DEFAULT); margin-top: .45rem; padding-top: .8rem; }
+  .admin-content button { min-height: 36px; }
+  .admin-content button[role=switch] { min-height: 24px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .admin-content, .admin-shell dialog[open] { animation: reveal 180ms ease-out; }
+  .admin-shell .drawer[open] { animation: slide 200ms ease-out; }
+  .traffic-bar { animation: grow-up .36s ease-out; }
+  .traffic-progress { animation: grow-across .36s ease-out; }
+  .admin-shell button:not(:disabled):active { transform: translateY(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.admin-shell,.login-shell) * { transition-duration: 0s !important; animation: none !important; }
+}
+@keyframes reveal { from { opacity: 0; transform: translateY(4px); } }
+@keyframes slide { from { transform: translateX(-100%); } }
+@keyframes grow-up { from { transform: scaleY(0); } }
+@keyframes grow-across { from { transform: scaleX(0); } }

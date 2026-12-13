@@ -1,0 +1,46 @@
+{
+  "name": "aff-tool",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint . --ext .ts,.tsx",
+    "typecheck": "tsc --noEmit",
+    "typecheck:probes": "tsc --noEmit -p tsconfig.probe.json",
+    "verify:gates": "node scripts/verify-gates.mjs",
+    "db:generate": "prisma generate",
+    "db:seed": "prisma db seed",
+    "db:reset-password": "node --import tsx prisma/reset-password.ts",
+    "db:retention": "node --conditions=react-server --import tsx prisma/retention-cleanup.ts",
+    "db:rollup": "node --conditions=react-server --import tsx prisma/rollup-cli.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "bcryptjs": "3.0.3",
+    "ioredis": "6.0.0",
+    "next": "15.5.29",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sanitize-html": "^2.18.2",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/sanitize-html": "^2.16.2",
+    "@typescript-eslint/eslint-plugin": "8.72.2",
+    "@typescript-eslint/parser": "8.72.2",
+    "autoprefixer": "10.6.2",
+    "eslint": "8.57.1",
+    "eslint-config-next": "15.5.29",
+    "postcss": "8.5.32",
+    "prisma": "6.19.3",
+    "tailwindcss": "3.4.19",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3"
+  }
+}

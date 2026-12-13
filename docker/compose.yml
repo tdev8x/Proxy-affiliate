@@ -1,0 +1,82 @@
+name: aff-tool-prod
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: afftool
+      POSTGRES_DB: afftool
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run init.sh}
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "afftool", "-d", "afftool"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  migrate:
+    image: local/proxy-affiliate-init:1.0.0
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: &database postgresql://afftool:${POSTGRES_PASSWORD:?run init.sh}@postgres:5432/afftool
+      HOME: /tmp
+    user: &appuser "${APP_UID:-1000}:${APP_GID:-1000}"
+    volumes: &runtime
+      - "${RUNTIME_WEB_DIR:-./runtime/web}:/app/runtime/web"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  app:
+    image: local/proxy-affiliate:1.0.0
+    build:
+      context: .
+      target: app
+    restart: unless-stopped
+    init: true
+    user: *appuser
+    volumes: *runtime
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-3210}:3000"
+    environment:
+      DATABASE_URL: *database
+      REDIS_URL: redis://redis:6379
+      APP_BASE_URL: ${APP_BASE_URL:?run init.sh}
+      LINK_TOKEN_SECRET: ${LINK_TOKEN_SECRET:?run init.sh}
+      VISITOR_COOKIE_SECRET: ${VISITOR_COOKIE_SECRET:?run init.sh}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?run init.sh}
+      CLICK_LOG_RETENTION_DAYS: ${CLICK_LOG_RETENTION_DAYS:-30}
+      INTERSTITIAL_RENDER_MODE: ${INTERSTITIAL_RENDER_MODE:-direct}
+      LIC_INTERNAL_URL: ${LIC_INTERNAL_URL:-}
+      LIC_INTERNAL_SECRET: ${LIC_INTERNAL_SECRET:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 6s
+      start_period: 15s
+      retries: 5
+volumes:
+  pgdata:
+  redisdata:

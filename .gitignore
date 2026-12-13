@@ -1,0 +1,26 @@
+node_modules/
+.next/
+coverage/
+*.log
+
+.env*
+!.env.example
+
+cli/.state/
+.DS_Store
+Thumbs.db
+
+next-env.d.ts
+*.tsbuildinfo
+log/
+/test/
+
+# Generated deployment artifacts and local Docker configuration
+/docker/aff-tool/
+/docker/*.tar
+/docker/*.tar.gz
+/docker/*.sha256
+/docker/*.zip
+/docker/local/
+/runtime/
+/docker/runtime/

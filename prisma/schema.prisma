@@ -1,0 +1,214 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProviderType {
+  SHOPEE
+  LAZADA
+  TIKTOK_SHOP
+  OTHER
+}
+
+enum ClickStage {
+  REQUEST
+  LANDING_VIEW
+  REDIRECT
+}
+
+enum RejectReason {
+  NONE
+  BOT_UA
+  BOT_HEADERS
+  RATE_LIMIT
+  NO_CAMPAIGN
+  OUT_OF_WINDOW
+  INVALID_TOKEN
+  NO_LINK_AVAILABLE
+  ALREADY_CLAIMED
+  SAFE_MODE
+  IP_FLOOD
+  GEO_BLOCK
+}
+
+enum AdminRole {
+  OWNER
+  OPERATOR
+}
+
+enum LinkRole {
+  HUB
+  DEAL
+}
+
+model AdminUser {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String
+  role             AdminRole @default(OPERATOR)
+  isActive         Boolean   @default(true)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  // Panic-logout generation. Logout bumps it by 1; a cookie whose ver is behind this
+  // value is revoked. Lives in Postgres, NOT Redis: Redis runs allkeys-lru, so a
+  // TTL-less generation key could be evicted and a revoked cookie would resurrect.
+  sessionGeneration Int @default(0)
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  systemSettings SystemSetting[]
+
+  @@index([isActive])
+}
+
+model Campaign {
+  id            String          @id @default(cuid())
+  slug          String          @unique // public route key, /r/[slug]; lowercase a-z0-9- only
+  name          String
+  isActive      Boolean         @default(true)
+  startAt       DateTime? // null = no lower bound
+  endAt         DateTime? // null = no upper bound
+  timezone      String          @default("Asia/Ho_Chi_Minh")
+  fallbackUrl   String?
+  preferredTags String[]        @default([])
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  links         AffiliateLink[]
+  clicks        ClickLog[]
+  dailyStats    DailyStat[]
+
+  @@index([isActive, startAt, endAt])
+}
+
+model AffiliateLink {
+  id             String       @id @default(cuid())
+  campaignId     String
+  campaign       Campaign     @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  label          String
+  destinationUrl String       @db.Text
+  urlHash        String // sha256 hex of destinationUrl; keeps the unique index small
+  provider       ProviderType @default(OTHER)
+  countryCode    String?      @db.VarChar(2) // ISO 3166-1 alpha-2, null for a global link
+  weight         Int          @default(100) // integer weight >= 0, enforced in app layer
+  isActive       Boolean      @default(true)
+  role           LinkRole     @default(DEAL)
+  tags           String[]     @default([])
+  archivedAt     DateTime? // soft delete; hard delete forbidden
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  clicks         ClickLog[]
+  dailyStats     DailyStat[]
+
+  @@unique([campaignId, urlHash])
+  @@index([campaignId, isActive, archivedAt])
+  @@index([campaignId, weight])
+  @@index([campaignId, role, isActive])
+}
+
+model VisitorSession {
+  id            String     @id @default(cuid())
+  visitorKey    String     @unique // HMAC-SHA256, never the raw cookie value; recentLinkIds is most-recent-first capped to VISITOR_DEDUP_SIZE
+  recentLinkIds String[]   @default([])
+  firstSeenAt   DateTime   @default(now())
+  lastSeenAt    DateTime   @default(now())
+  clickCount    Int        @default(0)
+  clicks        ClickLog[]
+
+  @@index([lastSeenAt])
+}
+
+model ClickLog {
+  id               String          @id @default(cuid())
+  campaignId       String?
+  campaign         Campaign?       @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  linkId           String?
+  link             AffiliateLink?  @relation(fields: [linkId], references: [id], onDelete: SetNull)
+  visitorSessionId String?
+  visitor          VisitorSession? @relation(fields: [visitorSessionId], references: [id], onDelete: SetNull)
+  stage            ClickStage      @default(REQUEST)
+  isValid          Boolean         @default(true)
+  rejectReason     RejectReason    @default(NONE)
+  platform         ProviderType?
+  linkRole         LinkRole?
+  ipHash           String // hashed IP, never the raw IP address
+  userAgentHash    String?
+  countryCode      String?
+  createdAt        DateTime        @default(now())
+
+  @@index([createdAt])
+  @@index([isValid, createdAt])
+  @@index([linkId, createdAt])
+  @@index([campaignId, stage, createdAt])
+  @@index([visitorSessionId, createdAt])
+}
+
+model DailyStat {
+  id             String        @id @default(cuid())
+  day            DateTime      @db.Date
+  campaignId     String?
+  campaign       Campaign?      @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  linkId         String?
+  link           AffiliateLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+  validClicks    Int           @default(0)
+  spamClicks     Int           @default(0)
+  rateLimited    Int           @default(0)
+  outOfWindow    Int           @default(0)
+  uniqueVisitors Int           @default(0)
+
+  @@unique([day, linkId])
+  @@index([campaignId, day])
+  @@index([day])
+}
+
+model PlatformProfile {
+  provider         ProviderType @id
+  isEnabled        Boolean      @default(true)
+  trafficWeight    Int          @default(100)
+  utmTemplate      String?      @db.Text
+  brandColor       String?      @db.VarChar(32)
+  interstitialCopy String?      @db.Text
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+}
+
+model SystemSetting {
+  key         String     @id @db.VarChar(64)
+  valueJson   Json
+  updatedById String?
+  updatedBy   AdminUser? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime   @updatedAt
+}
+
+model AdminAuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?  @db.VarChar(32)
+  actorEmail String   @db.VarChar(254)
+  action     String   @db.VarChar(64)
+  entityType String   @db.VarChar(32)
+  entityId   String?  @db.VarChar(32)
+  beforeJson Json?
+  afterJson  Json?
+  ipAddress  String?  @db.VarChar(64)
+  userAgent  String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+model PublicChangelog {
+  id          String    @id @default(cuid())
+  title       String    @db.VarChar(160)
+  bodyHtml    String    @db.Text
+  sanitizedAt DateTime?
+  isPublished Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([isPublished, createdAt])
+}
