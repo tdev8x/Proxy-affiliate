@@ -10,13 +10,6 @@ import { SecurityTable } from "./SecurityTable";
 
 export const dynamic = "force-dynamic";
 
-/**
- * /admin/security — a LIVE gauge over the per-IP rate-limit counter families plus two bounded
- * write operations. This page is the ONLY place getSettings is called for this feature: the
- * live limits are read here and injected into the gauge service, so the service never warms
- * settings:* keys. Auth is the (admin) layout's job; no searchParams, no pagination — this is
- * a bounded instant snapshot, not a keyset browser.
- */
 export default async function SecurityPage() {
   const settings = await getSettings(["ip_rate_limit_min", "ip_rate_limit_day"]);
   const limits = { min: settings.ip_rate_limit_min, day: settings.ip_rate_limit_day };

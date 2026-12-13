@@ -8,21 +8,6 @@ import { hashDestinationUrl } from "@/lib/rotator/url-hash";
 import type { LinkInput } from "@/lib/admin/link-schema";
 import type { CampaignActor } from "@/lib/admin/campaigns";
 
-/**
- * Testable AffiliateLink mutation layer, mirroring campaigns.ts. Every function takes the
- * actor explicitly ({ actorId, actorEmail }) so nothing here reads a cookie — the Server
- * Actions in _actions/links.ts are thin wrappers over these, and the probe calls them
- * directly with a synthetic actor.
- *
- * There is deliberately NO hard-delete export. AffiliateLink is soft-deleted only
- * (setLinkArchived(…, true) sets archivedAt); a later prompt must not be tempted to add a
- * delete helper. urlHash is produced ONLY by hashDestinationUrl from destinationUrl — it is
- * never accepted from input, and it is never selected out to the UI.
- *
- * Each write runs on the shared getPrisma() client with no transaction spanning the audit
- * call: the link row and the audit row are independent, and a rolled-back mutation with a
- * committed audit row would be a lie in the other direction. Matches campaigns.ts.
- */
 
 export type LinkActor = CampaignActor;
 
@@ -41,10 +26,6 @@ export type LinkRow = {
   readonly createdAt: Date;
 };
 
-/**
- * The exact key set a LinkRow crosses the RSC boundary with. urlHash is deliberately absent
- * — it is an internal integrity field and must never reach the UI. Probes assert this.
- */
 export const LINK_ROW_KEYS: readonly (keyof LinkRow)[] = [
   "id",
   "campaignId",
@@ -60,7 +41,6 @@ export const LINK_ROW_KEYS: readonly (keyof LinkRow)[] = [
   "createdAt",
 ];
 
-/** The editable field subset carried into audit before/after payloads (campaignId excluded: immutable). */
 type EditableFields = {
   label: string;
   destinationUrl: string;
@@ -89,7 +69,6 @@ function isUniqueUrlViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
-/** Explicit select — never the whole row. urlHash is excluded on purpose. */
 export async function listLinks(campaignId: string): Promise<LinkRow[]> {
   const rows = await getPrisma().affiliateLink.findMany({
     where: { campaignId },
@@ -140,7 +119,6 @@ export async function createLink(
     return { ok: false, reason: "CAMPAIGN_NOT_FOUND" };
   }
 
-  // The ONLY producer of urlHash — never from input.
   const urlHash = hashDestinationUrl(input.destinationUrl);
 
   let created;
@@ -194,7 +172,6 @@ export async function updateLink(
     return { ok: false, reason: "NOT_FOUND" };
   }
 
-  // target campaign must exist; otherwise the friendly CAMPAIGN_NOT_FOUND reason.
   const campaign = await prisma.campaign.findUnique({
     where: { id: input.campaignId },
     select: { id: true },
@@ -203,8 +180,6 @@ export async function updateLink(
     return { ok: false, reason: "CAMPAIGN_NOT_FOUND" };
   }
 
-  // A link cannot move between campaigns: the urlHash unique is per campaign, and a silent
-  // move would break analytics attribution. Reject BEFORE any write.
   if (input.campaignId !== existing.campaignId) {
     return { ok: false, reason: "LINK_CAMPAIGN_IMMUTABLE" };
   }

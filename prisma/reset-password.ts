@@ -67,7 +67,6 @@ async function main(): Promise<void> {
 
     const passwordHash = await bcrypt.hash(adminPassword, BCRYPT_SALT_ROUNDS);
 
-    // Only passwordHash is written: isActive, role and email stay operator-owned.
     await prisma.adminUser.update({
       where: { email: adminEmail },
       data: { passwordHash },

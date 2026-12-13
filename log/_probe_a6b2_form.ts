@@ -1,11 +1,3 @@
-// A6b.2 gate — the settings FORM metadata and its wiring to the A6b.1 write path.
-//
-// Pure/semi-pure: no DB, no Redis, no React render. It imports the real modules (the registry
-// and the client-safe form metadata) and reads the two client components' source as text. It
-// runs under `--conditions=react-server` like every other gate, so importing registry.ts is safe.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -33,8 +25,6 @@ function readSource(relativePath: string): string {
   return readFileSync(join(process.cwd(), relativePath), "utf8");
 }
 
-// Removes block and line comments so a key name that appears only in prose does not count as a
-// code reference. Strings containing "//" are not present in the files this gate inspects.
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 }
@@ -47,14 +37,12 @@ try {
   const metaKeys = Object.keys(SETTING_FORM_META);
   const groupIds = new Set(SETTING_GROUPS.map((group) => group.id));
 
-  // F1 — 15 meta entries.
   record(
     metaKeys.length === 15,
     "(F1) Object.keys(SETTING_FORM_META).length === 15",
     `length=${metaKeys.length}`,
   );
 
-  // F2 — exact set equality with the registry, both directions.
   {
     const missing = SETTING_KEYS.filter((key) => !metaKeys.includes(key));
     const extra = metaKeys.filter((key) => !isSettingKey(key));
@@ -65,7 +53,6 @@ try {
     );
   }
 
-  // F3 — every entry has a non-empty Vietnamese label.
   {
     const bad = SETTING_KEYS.filter((key) => !hasLabel(SETTING_FORM_META[key]));
     record(
@@ -75,7 +62,6 @@ try {
     );
   }
 
-  // F4 — every group is one of SETTING_GROUPS ids.
   {
     const bad = SETTING_KEYS.filter((key) => !groupIds.has(SETTING_FORM_META[key].group));
     record(
@@ -85,7 +71,6 @@ try {
     );
   }
 
-  // F5 — exactly two handledBy safe-mode-card, precisely the two safe-mode keys.
   {
     const handled = SETTING_KEYS.filter(
       (key) => SETTING_FORM_META[key].handledBy === "safe-mode-card",
@@ -101,7 +86,6 @@ try {
     );
   }
 
-  // F6 — boolean kind parses both booleans through the registry.
   {
     const boolKeys = SETTING_KEYS.filter((key) => SETTING_FORM_META[key].kind === "boolean");
     const bad = boolKeys.filter(
@@ -114,7 +98,6 @@ try {
     );
   }
 
-  // F7 — select kind has >= 2 options.
   {
     const selectKeys = SETTING_KEYS.filter((key) => SETTING_FORM_META[key].kind === "select");
     const bad = selectKeys.filter(
@@ -127,7 +110,6 @@ try {
     );
   }
 
-  // F8 — numeric min/max equal the registry bounds (min ok, min-1 rejected; max ok, max+1 rejected).
   {
     const numericKeys = SETTING_KEYS.filter((key) => SETTING_FORM_META[key].kind === "number");
     const problems: string[] = [];
@@ -149,7 +131,6 @@ try {
     );
   }
 
-  // F9 — every select option value parses; a sentinel does not.
   {
     const selectKeys = SETTING_KEYS.filter((key) => SETTING_FORM_META[key].kind === "select");
     const problems: string[] = [];
@@ -166,7 +147,6 @@ try {
     );
   }
 
-  // F10 — htmlVerbatim exactly safe_mode_html + thankyou_html.
   {
     const verbatim = SETTING_KEYS.filter((key) => SETTING_FORM_META[key].htmlVerbatim === true);
     const ok =
@@ -180,7 +160,6 @@ try {
     );
   }
 
-  // F11 — save order mirrors the registry declaration order.
   {
     const ok =
       SETTING_FORM_KEY_ORDER.length === SETTING_KEYS.length &&
@@ -192,8 +171,6 @@ try {
     );
   }
 
-  // F12 — static wiring: SettingsForm uses settingUpdateAction only; SafeModeCard uses
-  // safeModeToggleAction only. SettingsForm must not reference safe_mode_enabled in code.
   {
     const form = stripComments(readSource("src/app/(admin)/admin/settings/SettingsForm.tsx"));
     const card = stripComments(readSource("src/app/(admin)/admin/settings/SafeModeCard.tsx"));
@@ -210,7 +187,6 @@ try {
     );
   }
 
-  // F13 — static client safety of form-meta: no server-only, no registry value import, no zod runtime.
   {
     const source = stripComments(readSource("src/lib/settings/form-meta.ts"));
     const hasServerOnly = source.includes("server-only");
@@ -226,14 +202,12 @@ try {
     );
   }
 
-  // F14 — static copy: SettingsForm contains no raw-HTML injection.
   {
     const source = readSource("src/app/(admin)/admin/settings/SettingsForm.tsx");
     const present = source.includes("dangerouslySetInnerHTML");
     record(!present, "(F14) SettingsForm contains no dangerouslySetInnerHTML", `present=${present}`);
   }
 
-  // F15 — SELF-DETECT positive control: the label predicate accepts a real label and rejects "".
   {
     const sampleKey = SETTING_FORM_KEY_ORDER[0] ?? "safe_mode_enabled";
     const realOk = hasLabel(SETTING_FORM_META[sampleKey]);

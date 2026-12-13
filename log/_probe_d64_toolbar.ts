@@ -1,11 +1,3 @@
-// D64 gate — the campaigns toolbar create button backfill.
-//
-// Pure static: reads one source file as text. No DB, no Redis, no React render, no fixture
-// writes — residue-neutral by construction. Runs standalone exactly like the gate runner spawns
-// it: `node --conditions=react-server --import tsx log/_probe_d64_toolbar.ts`.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,8 +18,6 @@ function readSource(relativePath: string): string {
   return readFileSync(join(process.cwd(), relativePath), "utf8");
 }
 
-// Removes block and line comments so a token that appears only in prose does not count as a
-// code reference. The inspected file uses no strings containing "//".
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 }
@@ -37,19 +27,14 @@ const PANEL = "src/app/(admin)/admin/campaigns/CampaignsPanel.tsx";
 try {
   const stripped = stripComments(readSource(PANEL));
 
-  // The main return tail = everything after the LAST `return (` in the file. The EmptyState
-  // const (which also mentions `openCreate`) precedes the main return, so it is not in the tail.
   const lastReturn = stripped.lastIndexOf("return (");
   const tail = lastReturn >= 0 ? stripped.slice(lastReturn) : "";
 
-  // P0 — exactly two onClick={openCreate}: the toolbar button and the EmptyState button.
   {
     const count = stripped.split("onClick={openCreate}").length - 1;
     record(count === 2, "(P0) exactly two onClick={openCreate} in stripped source", `count=${count}`);
   }
 
-  // P1 — the toolbar Button (variant primary, openCreate, text "Tạo chiến dịch") appears in the
-  // main return tail BEFORE the first <DataTable.
   {
     const buttonTag = '<Button variant="primary" onClick={openCreate}>';
     const buttonIdx = tail.indexOf(buttonTag);
@@ -64,19 +49,16 @@ try {
     );
   }
 
-  // P2 — the toolbar container uses the A5c/A8d flex layout class.
   {
     const ok = tail.includes("flex flex-wrap items-center justify-between");
     record(ok, "(P2) main return tail has flex flex-wrap items-center justify-between toolbar", `present=${ok}`);
   }
 
-  // P3 — honest count label driven by rows.length.
   {
     const ok = tail.includes("{rows.length} chiến dịch");
     record(ok, "(P3) main return tail has {rows.length} chiến dịch count label", `present=${ok}`);
   }
 
-  // P4 — EmptyState preserved (title, description) and its const precedes the main return.
   {
     const titleOk = stripped.includes('title="Chưa có chiến dịch"');
     const descOk = stripped.includes('description="Bắt đầu bằng cách tạo chiến dịch đầu tiên."');
@@ -91,9 +73,6 @@ try {
     );
   }
 
-  // P5 — openCreate body unchanged: setEditingRow(null); then setDialogOpen(true);
-  // PM hardening (NC3): bound the scan to the function BLOCK — an unbounded slice to EOF
-  // matched setDialogOpen(true) inside openEdit and passed while openCreate opened nothing.
   {
     const start = stripped.indexOf("function openCreate");
     const full = start >= 0 ? stripped.slice(start) : "";
@@ -109,7 +88,6 @@ try {
     );
   }
 
-  // P6 — client boundary intact: no service import, no raw-HTML injection, no server-only.
   {
     const libImport = stripped.includes("@/lib/admin/");
     const rawHtml = stripped.includes("dangerouslySetInnerHTML");
@@ -121,7 +99,6 @@ try {
     );
   }
 
-  // P7 — dialog wiring intact: open + row props and an onSave that calls router.refresh().
   {
     const openProp = stripped.includes("open={dialogOpen}");
     const rowProp = stripped.includes("row={editingRow}");

@@ -1,16 +1,9 @@
-// Runs every contract gate sequentially and reports a single table plus raw check sums.
-//
-// Gate order matters: `_probe_d59_gate` asserts a pristine Redis keyspace, so it runs LAST,
-// after every other gate has cleaned up. The type contract (`tsc` on tsconfig.probe.json) runs
-// first as gate number 0 but is excluded from the check sums because it has no check count.
-
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// `_probe_d59_gate` MUST stay last (pristine-keyspace assertion).
 const GATES = [
   "_regression_92",
   "_probe_claim_d2",
@@ -43,7 +36,6 @@ const GATES = [
 
 const TOTAL_RE = /TOTAL=(\d+)\s+FAILURES=(\d+)/g;
 
-/** Returns the last `TOTAL=<n> FAILURES=<n>` seen in `output`, or null. */
 function lastTotals(output) {
   let match = null;
   let current;
@@ -68,7 +60,6 @@ let anyFailed = false;
 let sumTotal = 0;
 let sumFailures = 0;
 
-// ---------------------------------------------------------------- gate 0: typecheck
 {
   const result = spawnSync(
     process.execPath,
@@ -85,7 +76,6 @@ let sumFailures = 0;
   }
 }
 
-// ---------------------------------------------------------------- gates 1..N
 for (const gate of GATES) {
   const result = spawnSync(
     process.execPath,

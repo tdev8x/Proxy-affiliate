@@ -4,11 +4,6 @@ import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { HashChip } from "@/components/admin/HashChip";
 import { StatusBadge, type ClickStage, type RejectReason } from "@/components/admin/StatusBadge";
 
-/**
- * Client wrapper for the logs table. The RSC page cannot pass `render` functions across the
- * Server/Client boundary (functions are not serialisable), so the column definitions live
- * here in a client module. The page passes only serialisable row data.
- */
 
 export interface LogRow {
   readonly id: string;

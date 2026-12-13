@@ -1,27 +1,3 @@
-// Probe #15-D55 — reject-reason counters (Redis, consumed by the D44 rollup as absolute MAX).
-//
-// Run:  npx tsx --conditions=react-server log/_probe_d55.ts
-//
-// Prints PASS/FAIL per case with measured values and exits non-zero on any FAIL. No secret,
-// cookie or raw IP is ever printed.
-//
-// D57 — the probe must not destroy traffic it did not create. Cases 8-11 drive the REAL GET
-// route, and the route writes its reject counters into the REAL "today" bucket (countReject
-// derives the day from new Date(), and that is product behaviour this probe must not change).
-// DEL-ing those four keys afterwards would erase counts produced by real visitors, so instead
-// the probe snapshots them — value AND existence — before the first route-level case and
-// RESTORES that snapshot in the finally block: a key that existed keeps its original integer,
-// a key that did not exist is deleted. A positive control then proves the restore routine
-// itself works, so a restore that silently does nothing cannot look green.
-//
-// Unit-level cases 1-7 use the inert TEST_DAY bucket ("2000-01-01"), which no real traffic can
-// ever touch, and those keys are deleted by the exact name the probe built. Warm settings:*
-// cache entries are removed only when this run created them; entries that existed before are
-// put back with their original value (never a blanket DEL of settings:*, P1-4).
-//
-// Cases 1-7 exercise the module directly. Cases 8-11 drive the real GET route and prove the
-// counter is a pure side-channel: the reject response stays byte-identical and no ClickLog row
-// is ever written on a reject path (case 12 aggregates the row deltas of cases 8-10).
 import { Prisma } from "@prisma/client";
 
 import { GET } from "@/app/r/[slug]/route";
@@ -42,7 +18,6 @@ import { invalidateSettingCache } from "@/lib/settings/read";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 let total = 0;
@@ -56,8 +31,6 @@ function check(label: string, ok: boolean, detail: string): void {
 
 const REASONS: readonly CountableRejectReason[] = ["BOT_UA", "BOT_HEADERS", "RATE_LIMIT", "OUT_OF_WINDOW"];
 
-// A day that no live/route traffic ever touches, so the unit-level cases are isolated from the
-// route-level cases (which use the real "today" key).
 const TEST_DAY = "2000-01-01";
 
 const BROWSER_UA =
@@ -78,7 +51,6 @@ function browserHeaders(ip: string): Headers {
 }
 
 function emptyUaHeaders(ip: string): Headers {
-  // No user-agent at all -> the gate's rule 1 rejects this as BOT_UA.
   return new Headers({ "x-forwarded-for": ip });
 }
 
@@ -101,10 +73,6 @@ async function waitReady(redis: ReturnType<typeof getRedis>): Promise<void> {
 
 type Redis = ReturnType<typeof getRedis>;
 
-/**
- * One reject-counter key as it was before the probe ran: whether it existed and, if so, its
- * integer value. `value` is null only when the key was absent.
- */
 type CounterSnapshot = { readonly key: string; readonly existed: boolean; readonly value: number | null };
 
 async function snapshotCounters(redis: Redis, keys: readonly string[]): Promise<CounterSnapshot[]> {
@@ -119,12 +87,6 @@ async function snapshotCounters(redis: Redis, keys: readonly string[]): Promise<
   });
 }
 
-/**
- * Puts every snapshotted counter back exactly as it was: a key that existed is SET to its
- * original integer, a key that was absent is DEL-ed. Never "DEL everything the probe touched":
- * a key that existed may carry counts produced by real traffic, and a probe that deletes it
- * destroys evidence it cannot distinguish from its own write.
- */
 async function restoreCounters(redis: Redis, snapshot: readonly CounterSnapshot[]): Promise<void> {
   for (const item of snapshot) {
     if (item.existed) {
@@ -159,11 +121,6 @@ function describeCounters(snapshot: readonly CounterSnapshot[]): string {
 
 type SettingsSnapshot = ReadonlyMap<string, { readonly value: string; readonly ttlMs: number }>;
 
-/**
- * Records every settings:* cache entry (value + remaining TTL) present before the probe runs.
- * These are 10-second cache entries, but a blanket DEL of settings:* is forbidden (P1-4):
- * deleting the whole family would also destroy entries this probe never wrote.
- */
 async function snapshotSettings(redis: Redis): Promise<SettingsSnapshot> {
   const keys = await redis.keys(`${REDIS_KEY_PREFIX_SETTING}*`);
   const snapshot = new Map<string, { value: string; ttlMs: number }>();
@@ -177,11 +134,6 @@ async function snapshotSettings(redis: Redis): Promise<SettingsSnapshot> {
   return snapshot;
 }
 
-/**
- * Deletes only the settings:* entries this run created (present now, absent in the snapshot)
- * and restores the original value of any pre-existing entry the run overwrote or invalidated.
- * Returns true only when the settings:* key set and every restored value match the snapshot.
- */
 async function restoreSettings(redis: Redis, snapshot: SettingsSnapshot): Promise<boolean> {
   const created = (await redis.keys(`${REDIS_KEY_PREFIX_SETTING}*`)).filter(
     (key) => !snapshot.has(key),
@@ -215,7 +167,6 @@ async function restoreSettings(redis: Redis, snapshot: SettingsSnapshot): Promis
   return true;
 }
 
-/** Replaces one method on the live Redis client with a synchronous thrower. */
 function breakRedisMethod(method: string): void {
   const client = getRedis() as unknown as Record<string, unknown>;
   Object.defineProperty(client, method, {
@@ -247,12 +198,9 @@ async function main(): Promise<void> {
   const testDayKeys = REASONS.map((reason) => rejectCounterKey(reason, TEST_DAY));
   const ipMinKeys: string[] = [];
 
-  // D57 baseline: the exact pre-run state of the REAL today bucket that the route writes into.
-  // Taken before any case runs; restored — never blindly deleted — in the finally block.
   const todayBaseline = await snapshotCounters(redis, todayKeys);
   const settingsBaseline = await snapshotSettings(redis);
 
-  // Safe-mode originals, restored in finally.
   const enabledRow = await prisma.systemSetting.findUnique({ where: { key: "safe_mode_enabled" } });
   const enabledOriginal = enabledRow === null ? false : enabledRow.valueJson;
   const untilRow = await prisma.systemSetting.findUnique({ where: { key: "safe_mode_until" } });
@@ -265,14 +213,11 @@ async function main(): Promise<void> {
     await invalidateSettingCache("safe_mode_until");
   };
 
-  // Per-case ClickLog deltas, aggregated by check 12.
   const clickLogDeltas: { label: string; delta: number }[] = [];
 
   try {
-    // Ensure safe mode is OFF for cases 8-9 and 11.
     await setSafeMode(false, 0);
 
-    // ------------------------------------------------------------ (1) UTC day key
     {
       const before = utcDayKey(new Date("2026-11-18T23:59:59Z"));
       const after = utcDayKey(new Date("2026-11-19T00:00:00Z"));
@@ -283,7 +228,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------- (2) exact key format
     {
       const key = rejectCounterKey("BOT_UA", "2026-11-18");
       check(
@@ -293,7 +237,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------- (3) three counts -> read returns 3
     {
       const at = new Date("2000-01-01T12:00:00Z");
       const ok1 = await countReject("BOT_UA", at);
@@ -307,13 +250,11 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------- (4) TTL is -1 (no expiry)
     {
       const ttl = await redis.ttl(rejectCounterKey("BOT_UA", TEST_DAY));
       check("(4) counter TTL is -1 (no expiry)", ttl === -1, `TTL=${ttl}`);
     }
 
-    // --------------------- (5) read all four reasons in one call, rest are 0
     {
       const counts = await readRejectCountsForDay(TEST_DAY);
       const shapeOk = REASONS.every((reason) => typeof counts[reason] === "number");
@@ -328,7 +269,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------- (6) countReject returns false, never throws, when down
     {
       breakRedisMethod("incr");
       let result = true;
@@ -347,7 +287,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------ (7) readRejectCount returns 0, never throws, when down
     {
       breakRedisMethod("get");
       let value = -1;
@@ -366,7 +305,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ---------------------------- (8) gate reject: 503 + bot_ua +1 + 0 ClickLog
     {
       const ip = randomIp();
       const botKey = rejectCounterKey("BOT_UA", today);
@@ -383,7 +321,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------ (9) rate-limit reject: 429 + rate_limit +1 + 0 rows
     {
       const ip = randomIp();
       const keyPart = ipRateLimitKeyPart(ip);
@@ -405,7 +342,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // --------------------- (10) safe mode: 503 + nothing counted + 0 ClickLog
     {
       await setSafeMode(true, 0);
       const before = await readRejectCountsForDay(today);
@@ -423,7 +359,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // --------------- (11) 429 body byte-identical whether the counter write works or not
     {
       const ip = randomIp();
       const keyPart = ipRateLimitKeyPart(ip);
@@ -458,7 +393,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // -------------------- (12) every reject path wrote zero ClickLog rows
     {
       const zero = clickLogDeltas.length === 3 && clickLogDeltas.every((d) => d.delta === 0);
       check(
@@ -468,9 +402,6 @@ async function main(): Promise<void> {
       );
     }
   } finally {
-    // ---------------------------------------------------------------- cleanup
-    // 1. Put the safe-mode rows back first, so the settings cache restored below holds the
-    //    value that matches the database (cache and DB must agree after the probe).
     try {
       await prisma.systemSetting.update({
         where: { key: "safe_mode_enabled" },
@@ -483,12 +414,8 @@ async function main(): Promise<void> {
       await invalidateSettingCache("safe_mode_enabled");
       await invalidateSettingCache("safe_mode_until");
     } catch {
-      // Best effort: the settings check below reports any residue.
     }
 
-    // 2. Redis, by family, by name. Deletions are limited to keys THIS probe built on the
-    //    inert TEST_DAY bucket and the rl:ip:min key it pre-seeded; the real today bucket is
-    //    restored from its snapshot and settings:* is diffed against its snapshot.
     let countersRestored = false;
     let settingsRestored = false;
     try {
@@ -501,10 +428,8 @@ async function main(): Promise<void> {
       settingsRestored = await restoreSettings(redis, settingsBaseline);
       countersRestored = await countersMatch(redis, todayBaseline);
     } catch {
-      // Best effort: both checks below then fail loudly.
     }
 
-    // (13) The D57 lock: the real today bucket is byte-identical to its pre-run snapshot.
     if (!countersRestored) {
       try {
         countersRestored = await countersMatch(redis, todayBaseline);
@@ -518,8 +443,6 @@ async function main(): Promise<void> {
       `baseline=[${describeCounters(todayBaseline)}]`,
     );
 
-    // (14) Positive control for (13): without this, a restore that silently does nothing
-    // would still make (13) pass whenever the probe happened to write nothing.
     {
       const scratchKey = "probe:d55:restore-selftest";
       let controlOk = false;
@@ -540,7 +463,6 @@ async function main(): Promise<void> {
         try {
           await redis.del(scratchKey);
         } catch {
-          // The scratch key is probe-owned; report via (14) below.
         }
       }
       check(
@@ -550,7 +472,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // (15) The settings:* entries this run warmed are gone, and pre-existing ones are back.
     if (!settingsRestored) {
       try {
         settingsRestored = await restoreSettings(redis, settingsBaseline);

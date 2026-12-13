@@ -7,22 +7,8 @@ import { COOKIE_ADMIN_LAST_EMAIL } from "@/lib/config/constants";
 import { LoginForm } from "./LoginForm";
 import { sanitizeNext } from "./next-path";
 
-/**
- * /login lives OUTSIDE the (admin) group: if it were inside (admin),
- * (admin)/admin/layout.tsx would redirect unauthenticated users to /login, and the login
- * page itself would be redirected to itself → infinite loop.
- *
- * `dynamic = "force-dynamic"` keeps this page out of any static cache so login never lands
- * on a pre-rendered page (a cached login page would also leak email prefill cookies).
- */
 export const dynamic = "force-dynamic";
 
-/**
- * Accepts only a site-relative path; anything else falls back to /admin. Blocks open
- * redirects: "//evil.com" is protocol-relative, a backslash can become "//" on some
- * servers. The implementation lives in ./next-path so the Server Component and the
- * Server Action share ONE copy instead of drifting duplicates.
- */
 
 export default async function LoginPage({
   searchParams,
@@ -32,8 +18,6 @@ export default async function LoginPage({
   const { next: rawNext } = await searchParams;
   const next = sanitizeNext(typeof rawNext === "string" ? rawNext : "");
 
-  // Prefill the email from aff_last_email when a previous login set it. The cookie is
-  // intentionally not HttpOnly so the client can read it here.
   const setupAvailable = await hasSetupToken().catch(() => false);
   const cookieStore = await cookies();
   const raw = cookieStore.get(COOKIE_ADMIN_LAST_EMAIL)?.value ?? null;

@@ -1,5 +1,3 @@
-// Privacy proof: a real route response never contains the raw client IP or the full UA.
-// Run: node --conditions=react-server --import tsx log/_probe_d10_privacy.ts
 import { GET } from "@/app/r/[slug]/route";
 import { disconnectPrisma } from "@/lib/db/prisma";
 import {
@@ -13,11 +11,8 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  /* env already present */
 }
 
-// Dedicated probe campaign, never "demo": the request must be a real 200 serve (so the body
-// is the real interstitial), and this slug keeps its residue separable and removable.
 const SLUG = "probe-d10-privacy";
 
 type Ctx = { params: Promise<{ slug: string }> };

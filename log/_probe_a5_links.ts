@@ -1,13 +1,3 @@
-// A5a gate — validated AffiliateLink contract (parseLinkInput) + mutation layer (create /
-// update / setLinkArchived) + audit trail, proven headlessly.
-//
-// Exactly 16 checks (L1–L7 pure, no DB; L8–L16 real DB). Prints TOTAL=<n> FAILURES=<n> as
-// the LAST line; EXIT != 0 ⇔ FAILURES > 0. Cleans every row it creates (fixtures are created
-// through the NEW mutation layer, audit rows and campaigns removed in finally) so the suite's
-// residue stays at zero (Campaign, AffiliateLink, AdminAuditLog back to pre-probe values).
-//
-// Run: npx tsx --conditions=react-server log/_probe_a5_links.ts
-
 import { disconnectPrisma, getPrisma } from "@/lib/db/prisma";
 import { parseLinkInput, type LinkInput } from "@/lib/admin/link-schema";
 import {
@@ -24,7 +14,6 @@ import { cleanupProbeCampaign, ensureProbeCampaign } from "./_probe_support";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const LABEL_200 = "x".repeat(200);
@@ -64,7 +53,6 @@ function fieldsEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** A Json cell reads back as JS null for both SQL NULL and JSON null; treat only objects as objects. */
 function asObj(json: unknown): Record<string, unknown> | null {
   return typeof json === "object" && json !== null && !Array.isArray(json)
     ? (json as Record<string, unknown>)
@@ -106,9 +94,7 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   });
 }
 
-// ================================================================== L1–L7: pure (no DB)
 
-// (L1) parseLinkInput accepts a fully valid input (every field explicit).
 {
   const all: LinkInput = {
     campaignId: "camp-x",
@@ -134,7 +120,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   record(ok, "(L1) parseLinkInput accepts fully valid input (all fields)", `parsed=${JSON.stringify(parsed.ok ? parsed.value : parsed)}`);
 }
 
-// (L2) label trims; rejects empty and 201; accepts 200.
 {
   const trimmed = parseLinkInput(validRaw({ label: "  Hello  " }));
   const empty = parseLinkInput(validRaw({ label: "   " }));
@@ -152,7 +137,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   );
 }
 
-// (L3) destinationUrl scheme: javascript:/data:/protocol-relative/relative rejected; https ok.
 {
   const okUrl = parseLinkInput(validRaw({ destinationUrl: "https://x.test/a" }));
   const js = parseLinkInput(validRaw({ destinationUrl: "javascript:alert(1)" }));
@@ -180,7 +164,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
     "(Geo) validate and normalize optional country", "VN / blank / invalid");
 }
 
-// (L4) weight: 0 ok, 10000 ok; -1 / 10001 / 1.5 / "10" err.
 {
   const zero = parseLinkInput(validRaw({ weight: 0 }));
   const max = parseLinkInput(validRaw({ weight: 10000 }));
@@ -202,7 +185,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   );
 }
 
-// (L5) provider enum: FACEBOOK err; four valid ok; missing ⇒ OTHER.
 {
   const bad = parseLinkInput(validRaw({ provider: "FACEBOOK" }));
   const shopee = parseLinkInput(validRaw({ provider: "SHOPEE" }));
@@ -224,7 +206,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   );
 }
 
-// (L6) role enum: PRIMARY err; HUB/DEAL ok; missing ⇒ DEAL.
 {
   const bad = parseLinkInput(validRaw({ role: "PRIMARY" }));
   const hub = parseLinkInput(validRaw({ role: "HUB" }));
@@ -242,7 +223,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   );
 }
 
-// (L7) tags: string vs array, trim, drop empties, dedupe; >32 err; 65-char tag err; comma err.
 {
   const fromString = parseLinkInput(validRaw({ tags: " a, ,b,a " }));
   const fromArray = parseLinkInput(validRaw({ tags: ["b", "a", "b"] }));
@@ -262,7 +242,6 @@ function recentAudit(prisma: ReturnType<typeof getPrisma>, entityId: string, act
   );
 }
 
-// ================================================================== L8–L16: real DB
 
 async function main(): Promise<void> {
   const prisma = getPrisma();
@@ -277,8 +256,6 @@ async function main(): Promise<void> {
   const campB = await ensureProbeCampaign("probe-a5a-b", []);
   campaignIds.push(campA.campaignId, campB.campaignId);
 
-  // (L8) createLink writes the row with urlHash === hashDestinationUrl(destinationUrl) + audit
-  // link.create (before=null, after non-null).
   let mainLinkId = "";
   {
     let l8ok = false;
@@ -316,7 +293,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (L9) updateLink changes fields + audit link.update (before/after non-null).
   {
     let l9ok = false;
     let l9m = "";
@@ -358,8 +334,6 @@ async function main(): Promise<void> {
     record(l9ok, "(L9) updateLink changes fields + audit link.update (before/after non-null)", l9m);
   }
 
-  // (L10) updateLink with a different campaignId → LINK_CAMPAIGN_IMMUTABLE; every editable
-  // field byte-identical.
   {
     let l10ok = false;
     let l10m = "";
@@ -393,8 +367,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (L11) duplicate URL in the same campaign → DUPLICATE_URL with count unchanged; the SAME
-  // destination URL in a second campaign ⇒ ok.
   {
     let l11ok = false;
     let l11m = "";
@@ -432,8 +404,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (L12) setLinkArchived(true) ⇒ archivedAt non-null + audit link.archive;
-  // setLinkArchived(false) ⇒ null + audit link.restore.
   {
     let l12ok = false;
     let l12m = "";
@@ -460,7 +430,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (L13) updateLink / setLinkArchived on an unknown id ⇒ NOT_FOUND.
   {
     let l13ok = false;
     let l13m = "";
@@ -481,7 +450,6 @@ async function main(): Promise<void> {
     record(l13ok, "(L13) updateLink/setLinkArchived unknown id → NOT_FOUND", l13m);
   }
 
-  // (L14) listLinks returns rows with exactly LINK_ROW_KEYS (12 keys) and urlHash absent.
   {
     let l14ok = false;
     let l14m = "";
@@ -504,7 +472,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (L15) createLink with a missing campaign id ⇒ CAMPAIGN_NOT_FOUND.
   {
     let l15ok = false;
     let l15m = "";
@@ -521,8 +488,6 @@ async function main(): Promise<void> {
     record(l15ok, "(L15) createLink missing campaign → CAMPAIGN_NOT_FOUND", l15m);
   }
 
-  // finally: remove audit rows for every entity this probe touched, then tear down fixtures,
-  // then verify residue (L16).
   try {
     const entityIds = [...createdLinkIds, ...campaignIds];
     if (entityIds.length > 0) {
@@ -532,7 +497,6 @@ async function main(): Promise<void> {
       if (id) await cleanupProbeCampaign(id);
     }
   } catch {
-    // best effort; residue line reports truth.
   }
 
   const postCampaigns = await prisma.campaign.count();

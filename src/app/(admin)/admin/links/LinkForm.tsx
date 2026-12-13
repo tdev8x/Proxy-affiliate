@@ -61,24 +61,11 @@ export function LinkForm({
   const { toast } = useToast();
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [form, setForm] = useState<FormData>(() => initialForm(row));
-
-  const isCreate = row === null;
-
-  useEffect(() => {
-    setForm(initialForm(row));
-    setErrors({});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, row]);
-
-  function initialForm(r: LinkRowView | null): FormData {
+  const initialCampaign = defaultCampaignId || campaigns[0]?.id || "";
+  const initialForm = useCallback((r: LinkRowView | null): FormData => {
     const create = r === null;
     return {
-      campaignId: create
-        ? defaultCampaignId !== ""
-          ? defaultCampaignId
-          : (campaigns[0]?.id ?? "")
-        : r.campaignId,
+      campaignId: create ? initialCampaign : r.campaignId,
       label: create ? "" : r.label,
       destinationUrl: create ? "" : r.destinationUrl,
       provider: create ? "OTHER" : r.provider,
@@ -88,7 +75,16 @@ export function LinkForm({
       tags: create ? "" : r.tags.join(", "),
       isActive: create ? true : r.isActive,
     };
-  }
+  }, [initialCampaign]);
+
+  const [form, setForm] = useState<FormData>(() => initialForm(row));
+
+  const isCreate = row === null;
+
+  useEffect(() => {
+    setForm(initialForm(row));
+    setErrors({});
+  }, [open, row, initialForm]);
 
   const handleChange = useCallback(
     (key: keyof FormData) => (event: ChangeEvent<HTMLInputElement>) => {

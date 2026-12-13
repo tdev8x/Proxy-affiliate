@@ -11,19 +11,6 @@ import {
   type LinkActor,
 } from "@/lib/admin/links";
 
-/**
- * Server Actions for the AffiliateLink contract (A5a). Each one calls
- * assertAdmin("link.write") as its FIRST statement, unwrapped — ".write" already implies
- * OWNER. Nothing else lives here: no env reads, no client imports, no Prisma. This file is an
- * auth + validation wrapper over lib/admin/links.ts.
- *
- * assertAdmin throws "UNAUTHORIZED" on failure and that throw is deliberately NOT caught — an
- * unauthenticated call must abort rather than receive a friendly error. Only errors from the
- * mutation layer below the gate are caught, and the caught branch returns a constant
- * Vietnamese string (never the raw error, which could leak a connection string or stack).
- * resolveActor resolves the session uid to the AdminUser email snapshot without putting email
- * into the signed session cookie.
- */
 
 type ValidationFailure = { readonly ok: false; readonly errors: Readonly<Record<string, string>> };
 type ActionFailure = { readonly ok: false; readonly error: string };

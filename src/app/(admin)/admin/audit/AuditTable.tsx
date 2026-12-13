@@ -3,11 +3,6 @@
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { JsonDiff } from "./JsonDiff";
 
-/**
- * Client wrapper for the audit table. The RSC page cannot pass `render` functions across the
- * Server/Client boundary (functions are not serialisable), so the column definitions live
- * here in a client module. The page passes only serialisable row data.
- */
 
 export interface AuditRow {
   readonly id: string;
@@ -86,8 +81,6 @@ const columns: DataTableColumn<AuditRow>[] = [
         {row.entityId === null ? (
           <span className="text-content-subtle">—</span>
         ) : (
-          // entityId is a real cuid, NOT an anonymised hash: render the full value in
-          // monospace (like the id column in LogsTable), never via HashChip.
           <span className="font-mono">{row.entityId}</span>
         )}
       </span>

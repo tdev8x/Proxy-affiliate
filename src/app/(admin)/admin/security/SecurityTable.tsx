@@ -12,12 +12,6 @@ import { useToast } from "@/components/ui/Toast";
 
 import { securityUnblockAction } from "../_actions/security";
 
-/**
- * Local row shape — structurally identical to SecurityGaugeRow but declared here on purpose:
- * this client component must NOT import @/lib/admin/security (server-only), not even
- * type-only, or the server module would be pulled into the client graph. It never receives or
- * renders a raw Redis key or full IP: only the opaque token and the masked label.
- */
 interface SecurityRowView {
   readonly token: string;
   readonly masked: string;

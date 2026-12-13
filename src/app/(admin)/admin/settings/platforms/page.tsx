@@ -6,18 +6,6 @@ import { PlatformsPanel } from "./PlatformsPanel";
 
 export const dynamic = "force-dynamic";
 
-/**
- * /admin/settings/platforms (A6c) — operator UI for the four PlatformProfile rows.
- *
- * Auth is the (admin) layout's job: the whole segment is gated by verifySessionCookie there,
- * so this page neither reads the session cookie nor calls assertAdmin. Every Server Action
- * behind PlatformsPanel performs its own assertAdmin("setting.write") gate.
- *
- * This page only READS platform_split_enabled to render a read-only status banner. It never
- * renders a control that writes that key: platform_split_enabled has exactly one writer,
- * SettingsForm via settingUpdateAction, per the "one key, one writer" rule. There is no
- * Server Action import here.
- */
 export default async function PlatformsPage() {
   const profiles = await listPlatformProfiles();
   const settings = await getSettings(["platform_split_enabled"] as const);

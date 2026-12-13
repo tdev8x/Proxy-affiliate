@@ -1,19 +1,3 @@
-// Probe #D2 — public claim surface (Silent Bridge v2 claim, part 2 of 3).
-//
-// Run: node --conditions=react-server --import tsx log/_probe_claim_d2.ts
-//
-// Prints PASS/FAIL per acceptance row with measured values and exits non-zero on any FAIL.
-// A10 needs a process whose REDIS_URL points at a closed port, so the probe spawns a second
-// copy of ITSELF with --redis-down and a closed-port URL instead of pretending Redis is
-// down in-process. Every ClickLog row, tok:* / settings:* Redis key and SystemSetting value
-// the probe touches is removed or restored in a finally block. No token, cookie, signature,
-// secret, raw IP or full hash is ever printed: only booleans, counts and statuses.
-//
-// D59 exemption: case (A12) still reads campaign slug "demo" on purpose. The probe deletes
-// every row it causes — its ClickLog rows by the known ipHash set and its demo VisitorSession
-// by the Set-Cookie-derived visitorKey — so it was measured at ΔClickLog=0 / ΔVisitorSession=0.
-// D59 leaves it UNCHANGED; a dedicated slug would add risk without changing the measured
-// delta. Do not convert this file.
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -55,7 +39,6 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const CHILD_FLAG = "--redis-down";
@@ -63,8 +46,6 @@ const CLOSED_REDIS_URL = "redis://127.0.0.1:1";
 const IS_CHILD = process.argv.includes(CHILD_FLAG);
 
 if (IS_CHILD) {
-  // Re-assigned AFTER loadEnvFile so a .env REDIS_URL can never win: the child's gate
-  // settings read and its token verification both see a closed port.
   process.env.REDIS_URL = CLOSED_REDIS_URL;
 }
 
@@ -73,19 +54,8 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
-/**
- * The --redis-down child's client IP. That process talks to a closed port, so the route's
- * limiters degrade and it creates no rate-limit key; it is listed all the same so the parent's
- * by-name deletion covers every IP this probe passes to a route.
- */
 const CHILD_IP = "2001:db8::99";
 
-/**
- * D58: every client IP this probe hands to a route, appended at the exact point the IP is
- * created (never recomputed from a prefix scan). The rl:ip:min/day keys the reject traffic
- * creates are deleted by name in cleanup() — measured leak before this change was exactly
- * `rl:ip:day:v6:<prefix>` + `rl:ip:min:v6:<prefix>` for the demo visit.
- */
 const PROBE_IPS: string[] = [];
 
 let passed = 0;
@@ -131,7 +101,6 @@ function isHex64(value: string | null): boolean {
   return value !== null && HEX64.test(value);
 }
 
-/** Flips the last base64url character of a segment to a guaranteed different one. */
 function flipLast(segment: string): string {
   const last = segment.slice(-1);
   const replacement = last === "A" ? "B" : "A";
@@ -150,8 +119,6 @@ async function waitReady(): Promise<void> {
   });
 }
 
-// Promotion state shared with the finally block. Defaults keep the cleanup safe even when
-// main() throws before it assigns anything.
 let claimIpHash = "";
 let demoIpHash = "";
 let capIpHash = "";
@@ -183,11 +150,6 @@ function countInvalidToken(): Promise<number> {
 
 type ChildResult = { status?: number; bodyStatus?: string; delta?: number };
 
-/**
- * The --redis-down child: counts claim-stage rows, POSTs a REAL correctly signed token
- * with a closed-port Redis, and reports status + row delta as one JSON line. It never
- * prints the token, the cookie or the destination.
- */
 async function runChild(): Promise<void> {
   const token = process.env.D2_CHILD_TOKEN ?? "";
   const cookieValue = process.env.D2_CHILD_COOKIE ?? "";
@@ -217,7 +179,6 @@ async function cleanup(): Promise<{ claimRejectLeft: number; ipLeft: number }> {
       where: { ipHash: { in: [claimIpHash, demoIpHash, capIpHash, g1IpHash] } },
     });
   } catch {
-    // Best effort: a cleanup failure must not mask the probe result.
   }
 
   try {
@@ -227,7 +188,6 @@ async function cleanup(): Promise<{ claimRejectLeft: number; ipLeft: number }> {
       });
     }
   } catch {
-    // Best effort.
   }
 
   try {
@@ -243,7 +203,6 @@ async function cleanup(): Promise<{ claimRejectLeft: number; ipLeft: number }> {
     }
     await invalidateSettingCache("thankyou_html");
   } catch {
-    // Best effort.
   }
 
   try {
@@ -260,22 +219,13 @@ async function cleanup(): Promise<{ claimRejectLeft: number; ipLeft: number }> {
     if (settingKeys.length > 0) {
       await redis.del(...settingKeys);
     }
-    // The reject budget is a fixed-window counter; leaving it behind would make a second
-    // run in the same minute start already spent, so every rl:claim:reject:* key goes.
-    // D41: the global key `...:global` is deleted by exact name too (the prefix scan already
-    // covers it, but naming it makes cleanup robust against any future prefix change and keeps
-    // _probe_d59_gate's pristine-keyspace assertion true).
     const globalRejectKey = `${REDIS_KEY_PREFIX_CLAIM_REJECT_MIN}${CLAIM_REJECT_GLOBAL_KEY_PART}`;
     const claimRejectKeys = await redis.keys(`${REDIS_KEY_PREFIX_CLAIM_REJECT_MIN}*`);
     const claimOkKeys = await redis.keys(`${REDIS_KEY_PREFIX_CLAIM_OK}*`);
     await redis.del(globalRejectKey, ...claimRejectKeys, ...claimOkKeys);
   } catch {
-    // Best effort.
   }
 
-  // D58: delete the rl:ip:min/day keys the reject traffic created, one key per IP the probe
-  // passed to a route, built with the exported prefixes and ipRateLimitKeyPart — never a
-  // hardcoded rl:ip:* string.
   try {
     const redis = getRedis();
     const ipKeys = PROBE_IPS.flatMap((ip) => {
@@ -286,7 +236,6 @@ async function cleanup(): Promise<{ claimRejectLeft: number; ipLeft: number }> {
       await redis.del(...ipKeys);
     }
   } catch {
-    // Best effort: counted by the ipLeft verification below.
   }
 
   let ipLeft = -1;
@@ -300,8 +249,6 @@ async function cleanup(): Promise<{ claimRejectLeft: number; ipLeft: number }> {
     ipLeft = -1;
   }
 
-  // Reported by the caller: any remaining rl:claim:reject:* key is Redis residue that
-  // would poison the next run, so it must be zero. Same for rl:ip:min/day keys.
   try {
     const leftover = await getRedis().keys(`${REDIS_KEY_PREFIX_CLAIM_REJECT_MIN}*`);
     return { claimRejectLeft: leftover.length, ipLeft };
@@ -329,9 +276,6 @@ async function main(): Promise<void> {
   const keyA = deriveVisitorKey(valueA);
   const valueB = mintVisitorValue();
 
-  // ------------------------------------------------------------------
-  // A1 — route file shape
-  // ------------------------------------------------------------------
   const routeSource = readFileSync(resolve("src/app/api/claim/route.ts"), "utf8");
   const exportedNames = Object.keys(claimRoute).sort();
   const expectedNames = ["GET", "POST", "dynamic", "runtime"];
@@ -345,9 +289,6 @@ async function main(): Promise<void> {
     `exports=${exportedNames.join("|")} dynamic=${String(claimRoute.dynamic)} runtime=${String(claimRoute.runtime)} sourceBytes=${routeSource.length}`,
   );
 
-  // ------------------------------------------------------------------
-  // A2 / A3 — thank-you document (default and operator-supplied)
-  // ------------------------------------------------------------------
   const thankYouRow = await prisma.systemSetting.findUnique({
     where: { key: "thankyou_html" },
     select: { valueJson: true },
@@ -392,9 +333,6 @@ async function main(): Promise<void> {
   );
   await setThankYou("");
 
-  // ------------------------------------------------------------------
-  // A4–A10 — token redemption paths (require one served link)
-  // ------------------------------------------------------------------
   const linkCandidates = await prisma.affiliateLink.findMany({
     where: { isActive: true, archivedAt: null },
     orderBy: { id: "asc" },
@@ -425,9 +363,6 @@ async function main(): Promise<void> {
     `linkFound=${link !== null} stored=${tokenA.stored} status=${claimA.status} bodyStatus=${String(claimAJson.status)} destMatches=${claimAJson.destinationUrl === expectedDestination} noStore=${claimA.headers.get("cache-control") === "no-store"}`,
   );
 
-  // ------------------------------------------------------------------
-  // A5 — exactly +2 valid rows (LANDING_VIEW then REDIRECT)
-  // ------------------------------------------------------------------
   const rowsA = await prisma.clickLog.findMany({
     where: {
       ipHash: claimIpHash,
@@ -461,9 +396,6 @@ async function main(): Promise<void> {
     `rows=${rowsA.length} stages=${stageSet} valid=${rowsValid} rowStagesInOrder=${rowsA.map((row) => row.stage).join(">")}`,
   );
 
-  // ------------------------------------------------------------------
-  // A6 — replay inside the window: same response, no duplicate rows
-  // ------------------------------------------------------------------
   const rowsAfterA5 = await prisma.clickLog.count({ where: { ipHash: claimIpHash } });
   const replayRes = await postClaim(tokenA.token, claimIp, valueA);
   const replayBody = await replayRes.text();
@@ -493,9 +425,6 @@ async function main(): Promise<void> {
     `status=${replayRes.status} bodyStatus=${String(replayJson.status)} sameDestination=${replayJson.destinationUrl === expectedDestination} rowDelta=${rowsAfterA6 - rowsAfterA5} alreadyClaimedRows=${alreadyClaimedAfterA6} bodyBytes=${replayBodyBytes}`,
   );
 
-  // ------------------------------------------------------------------
-  // A6b — outside the window, consumed remains unavailable
-  // ------------------------------------------------------------------
   await redis.del(`${REDIS_KEY_PREFIX_CLAIM_OK}${tokenA.jti}`);
   const rowsBeforeA6b = await prisma.clickLog.count({ where: { ipHash: claimIpHash } });
   const validBeforeA6b = await prisma.clickLog.count({
@@ -524,9 +453,6 @@ async function main(): Promise<void> {
     `status=${outsideRes.status} bodyStatus=${String(outsideJson.status)} rejectDelta=${alreadyAfterA6b - alreadyBeforeA6b} validDelta=${validAfterA6b - validBeforeA6b} rowDelta=${rowsAfterA6b - rowsBeforeA6b}`,
   );
 
-  // ------------------------------------------------------------------
-  // A7 — tampered signature
-  // ------------------------------------------------------------------
   const tokenB = await mintLinkToken(linkId, keyA, 90);
   const [tokenBPayload = "", tokenBSig = ""] = tokenB.token.split(".");
   const tamperedToken = `${tokenBPayload}.${flipLast(tokenBSig)}`;
@@ -542,9 +468,6 @@ async function main(): Promise<void> {
     `status=${tamperedRes.status} bodyStatus=${String(tamperedJson.status)} invalidRowsDelta=${invalidAfterA7 - invalidBeforeA7}`,
   );
 
-  // ------------------------------------------------------------------
-  // A8 — wrong well-formed visitor cookie must NOT consume the token
-  // ------------------------------------------------------------------
   const tokenC = await mintLinkToken(linkId, keyA, 90);
   const invalidBeforeA8 = await countInvalidToken();
   const wrongVisitorRes = await postClaim(tokenC.token, claimIp, valueB);
@@ -563,9 +486,6 @@ async function main(): Promise<void> {
     `wrongStatus=${String(wrongVisitorJson.status)} invalidDelta=${invalidAfterA8 - invalidBeforeA8} recoverStatus=${String(recoverJson.status)} destMatches=${recoverJson.destinationUrl === expectedDestination}`,
   );
 
-  // ------------------------------------------------------------------
-  // A9 — correctly signed token with exp in the past
-  // ------------------------------------------------------------------
   const expiredJti = randomBytes(16).toString("base64url");
   const expiredPayload = {
     jti: expiredJti,
@@ -595,9 +515,6 @@ async function main(): Promise<void> {
     `status=${expiredRes.status} bodyStatus=${String(expiredJson.status)} invalidDelta=${invalidAfterA9 - invalidBeforeA9} jtiTouched=${expiredKeyExists}`,
   );
 
-  // ------------------------------------------------------------------
-  // A10 — Redis unreachable in a SEPARATE process -> degraded: no row, no consumption
-  // ------------------------------------------------------------------
   const tokenD = await mintLinkToken(linkId, keyA, 90);
   const childRun = spawnSync(
     process.execPath,
@@ -640,9 +557,6 @@ async function main(): Promise<void> {
     `childExit=${String(childRun.status)} childStatus=${String(childResult?.status)} childBody=${String(childResult?.bodyStatus)} childRowDelta=${String(childResult?.delta)} notConsumed=${notConsumedJson.status === "ok"}`,
   );
 
-  // ------------------------------------------------------------------
-  // A11 — no cookie / malformed cookie / malformed body / gate-rejected headers
-  // ------------------------------------------------------------------
   const shapedToken = tokenA.token;
   const rowsBeforeA11 = await prisma.clickLog.count({ where: { ipHash: claimIpHash } });
 
@@ -682,9 +596,6 @@ async function main(): Promise<void> {
     `unavailable4=${allUnavailable} noSetCookie=${noSetCookie} rowDelta=${rowsAfterA11 - rowsBeforeA11}`,
   );
 
-  // ------------------------------------------------------------------
-  // A12 — visitor pipeline (route 200, URL x2, CSP, 11-key batch including platform split)
-  // ------------------------------------------------------------------
   const interstitialSource = readFileSync(resolve("src/app/r/[slug]/route.ts"), "utf8");
   const configSource = readFileSync(resolve("next.config.ts"), "utf8");
   const batchMatch = /getSettings\(\[([\s\S]*?)\]\s*as const\)/.exec(interstitialSource);
@@ -723,20 +634,12 @@ async function main(): Promise<void> {
     `status=${demoRes.status} urlOccurrences=${maxOccurrences} totalOccurrences=${totalOccurrences} connectSameOrigin=${configSource.includes("connect-src 'self'")} connectWildcard=${/connect-src[^;]*\*/.test(configSource)} batchKeys=${batchKeys.length}`,
   );
 
-  // ------------------------------------------------------------------
-  // A13 — claim-reject write budget: cap, oracle-freedom, family isolation
-  // ------------------------------------------------------------------
-  // Fixed TEST-NET-2 address so a SECOND run inside the same minute only passes if the
-  // cleanup actually deleted this IP's spent counter.
   const capIp = "198.51.100.250";
   PROBE_IPS.push(capIp);
   capIpHash = hashIp(capIp);
   const capKeyPart = ipRateLimitKeyPart(capIp);
   const capRejectKey = `${REDIS_KEY_PREFIX_CLAIM_REJECT_MIN}${capKeyPart}`;
 
-  // Well-shaped but forged: a real token whose payload's FIRST base64url character is
-  // swapped. That changes the signed bytes (unlike flipping the trailing character, whose
-  // low bits are padding), so the HMAC can never match: guaranteed bad_signature.
   const forgedBase = await mintLinkToken(linkId, keyA, 90);
   const [forgedPayload = "", forgedSig = ""] = forgedBase.token.split(".");
   const swappedFirst = (forgedPayload.slice(0, 1) === "A" ? "B" : "A") + forgedPayload.slice(1);
@@ -783,12 +686,6 @@ async function main(): Promise<void> {
     `requests=${totalRejects} invalidBefore=${invalidBeforeCap} atCap=${String(invalidAtCap)} after=${invalidAfterCap} delta=${invalidAfterCap - invalidBeforeCap} overCapDelta=${invalidAfterCap - (invalidAtCap ?? 0)} limit=${CLAIM_REJECT_LOG_LIMIT_PER_MIN}`,
   );
 
-  // ------------------------------------------------------------------
-  // G1 — D41 global ceiling: a seeded-at-limit global key denies the write.
-  // The forged token on a fresh IP would normally write one INVALID_TOKEN row (per-IP allowed,
-  // since this IP has spent nothing yet), but the pre-seeded global key (value = limit, short
-  // TTL) makes CONSUME_SCRIPT return limit+1 → over limit → denied → 0 rows.
-  // ------------------------------------------------------------------
   const g1Ip = "198.51.100.251";
   PROBE_IPS.push(g1Ip);
   g1IpHash = hashIp(g1Ip);
@@ -831,7 +728,6 @@ async function main(): Promise<void> {
     `counter=${rejectCounterSpent} expected=${totalRejects} familyOk=${capRejectKey.startsWith(REDIS_KEY_PREFIX_CLAIM_REJECT_MIN)}`,
   );
 
-  // A junk (non-token-shaped) body must produce the byte-identical blob: no oracle.
   const junkRes = await postClaim("junk", capIp, valueA);
   const junkBody = await junkRes.text();
   const onlyBody = bodySet.size === 1 ? Array.from(bodySet)[0] ?? "" : "";
@@ -841,7 +737,6 @@ async function main(): Promise<void> {
     `distinctRejectBodies=${bodySet.size} junkMatches=${junkBody === onlyBody} body=${onlyBody}`,
   );
 
-  // Success path must be untouched by an exhausted reject budget.
   const tokenSuccess = await mintLinkToken(linkId, keyA, 90);
   const rowsBeforeSuccess = await prisma.clickLog.count({ where: { ipHash: capIpHash } });
   const successRes = await postClaim(tokenSuccess.token, capIp, valueA);
@@ -877,7 +772,6 @@ async function main(): Promise<void> {
     "(A18) reject traffic leaves rl:ip:min:*, rl:ip:day:* and rl:login:min:* untouched",
     `ipMin=${ipMinBefore}->${ipMinAfter} ipDay=${ipDayBefore}->${ipDayAfter} loginMin=${loginMinBefore}->${loginMinAfter}`,
   );
-  // A mode change between GET and claim must also affect a replay.
   const geoKey = REDIS_KEY_PREFIX_SETTING + "geo_routing_mode";
   const originalGeo = await redis.get(geoKey);
   const ttl = await redis.pttl(geoKey);

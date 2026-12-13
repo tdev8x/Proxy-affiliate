@@ -3,11 +3,6 @@
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { HashChip } from "@/components/admin/HashChip";
 
-/**
- * Client wrapper for the visitors table. The RSC page cannot pass `render` functions across
- * the Server/Client boundary (functions are not serialisable), so the column definitions live
- * here in a client module. The page passes only serialisable row data.
- */
 
 export interface VisitorRow {
   readonly id: string;
@@ -35,13 +30,11 @@ const columns: DataTableColumn<VisitorRow>[] = [
   {
     key: "id",
     header: "ID",
-    // id is a real cuid, NOT an anonymised hash: render the full value in monospace.
     render: (row) => <span className="font-mono text-xs">{row.id}</span>,
   },
   {
     key: "visitorKey",
     header: "Visitor (hash)",
-    // visitorKey is the only HMAC digest on this page, so it is the only HashChip here.
     render: (row) => <HashChip value={row.visitorKey} />,
   },
   {
@@ -52,7 +45,6 @@ const columns: DataTableColumn<VisitorRow>[] = [
   {
     key: "recentLinkIds",
     header: "Link gần nhất",
-    // recentLinkIds entries are real link cuids, NOT hashes: full value in monospace.
     render: (row) => {
       const latest = row.recentLinkIds[0];
       return latest === undefined ? (

@@ -1,15 +1,3 @@
-// D44 gate — DailyStat rollup. Pure checks plus a real-DB inject -> detect -> apply ->
-// restore cycle. Creates its own probe campaign/link/ClickLog/DailyStat/VisitorSession and
-// rl:rej:* keys, and removes ALL of them in finally so the baseline returns to
-// ClickLog=0 / VisitorSession=0 / DailyStat=0 (D59 baseline), with the real counter
-// rl:rej:bot_ua:2026-11-18 = 11 restored exactly.
-//
-// Run: npx.cmd tsx --conditions=react-server log/_probe_d44_gate.ts
-//
-// Exactly 14 checks; TOTAL=14/FAILURES=0 is the expected result. `NOW`/`DAY`/`NEXT_DAY` are
-// FIXED so the probe is deterministic; every day key is DERIVED from dayKeyOf/startOfUtcDay,
-// never hardcoded, so the probe cannot merely echo the implementation.
-
 import { disconnectPrisma, getPrisma } from "@/lib/db/prisma";
 import { getRedis, disconnectRedis } from "@/lib/db/redis";
 import { dailyStatId, runRollup } from "@/lib/analytics/rollup";
@@ -20,15 +8,14 @@ import type { CountableRejectReason } from "@/lib/anti-spam/reject-counter";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const MS_PER_DAY = 86_400_000;
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 const NOW = new Date("2026-11-18T10:00:00.000Z");
-const DAY = dayKeyOf(NOW); // "2026-11-18"
-const NEXT_DAY = dayKeyOf(new Date(dayKeyToUtcMs(DAY) + MS_PER_DAY)); // "2026-11-19"
+const DAY = dayKeyOf(NOW);
+const NEXT_DAY = dayKeyOf(new Date(dayKeyToUtcMs(DAY) + MS_PER_DAY));
 const CAMPAIGN_SLUG = "probe-d44-gate";
 const REASONS: readonly CountableRejectReason[] = [
   "BOT_UA",
@@ -92,7 +79,6 @@ async function restoreRejectKeys(snapshot: Map<string, string | null>): Promise<
   }
 }
 
-/** Neutralise every probe-day reject key so the real counter never leaks into a check. */
 async function clearRejectKeys(): Promise<void> {
   const redis = getRedis();
   for (const day of probeDays) {
@@ -187,7 +173,6 @@ async function ensureVisitor(visitorKey: string): Promise<string> {
   return row.id;
 }
 
-/** Removes per-check ClickLog / DailyStat / VisitorSession leftovers; keeps campaign+link. */
 async function resetBetweenChecks(): Promise<void> {
   const prisma = getPrisma();
   const camp = await campaignRow();
@@ -197,7 +182,6 @@ async function resetBetweenChecks(): Promise<void> {
   await prisma.visitorSession.deleteMany({ where: { visitorKey: { in: [...VISITOR_KEYS] } } });
 }
 
-/** Full cleanup: everything the probe could have created, plus rejected-key restore. */
 async function finalCleanup(snapshot: Map<string, string | null>): Promise<void> {
   const prisma = getPrisma();
   const camp = await campaignRow();
@@ -222,7 +206,6 @@ async function main(): Promise<void> {
   await resetBetweenChecks();
 
   try {
-    // ---------------------------------------------------------------- (R1) bucket UTC
     await resetBetweenChecks();
     const { campaignId: c1, linkId: l1 } = await ensureProbeCampaign();
     await createClick({ campaignId: c1, linkId: l1, visitorSessionId: null, stage: "REQUEST", isValid: true, createdAt: at(DAY, 23 * HOUR_MS + 30 * MINUTE_MS) });
@@ -237,7 +220,6 @@ async function main(): Promise<void> {
       `day18=${d18?.validClicks} day19=${d19?.validClicks}`,
     );
 
-    // ---------------------------------------------------------------- (R2) D54 stage filter
     await resetBetweenChecks();
     const { campaignId: c2, linkId: l2 } = await ensureProbeCampaign();
     for (const stage of ["REQUEST", "LANDING_VIEW", "REDIRECT"] as const) {
@@ -251,7 +233,6 @@ async function main(): Promise<void> {
       `validClicks=${r2?.validClicks}`,
     );
 
-    // ---------------------------------------------------------------- (R3) distinct sessions
     await resetBetweenChecks();
     const { campaignId: c3, linkId: l3 } = await ensureProbeCampaign();
     const visitorId3 = await ensureVisitor(VISITOR_KEYS[0]);
@@ -265,7 +246,6 @@ async function main(): Promise<void> {
       `validClicks=${r3?.validClicks} uniqueVisitors=${r3?.uniqueVisitors}`,
     );
 
-    // ---------------------------------------------------------------- (R4) id format
     await resetBetweenChecks();
     const { linkId: l4 } = await ensureProbeCampaign();
     record(
@@ -274,7 +254,6 @@ async function main(): Promise<void> {
       `id=${dailyStatId(DAY, l4)} expected=ds:${DAY}:${l4}`,
     );
 
-    // ---------------------------------------------------------------- (R5) idempotent
     await resetBetweenChecks();
     const { campaignId: c5, linkId: l5 } = await ensureProbeCampaign();
     await createClick({ campaignId: c5, linkId: l5, visitorSessionId: null, stage: "REQUEST", isValid: true, createdAt: at(DAY, 7 * HOUR_MS) });
@@ -295,7 +274,6 @@ async function main(): Promise<void> {
       `rowsWritten=${first.rowsWritten}/${second.rowsWritten} validClicks=${row5a?.validClicks}/${row5b?.validClicks}`,
     );
 
-    // ---------------------------------------------------------------- (R6) reject bucket shape
     await resetBetweenChecks();
     await clearRejectKeys();
     await ensureProbeCampaign();
@@ -314,7 +292,6 @@ async function main(): Promise<void> {
       `id=${rej === null ? "-" : rej.id} linkId=${rej?.linkId} campaignId=${rej?.campaignId}`,
     );
 
-    // ---------------------------------------------------------------- (R7) spamClicks = BOT_UA + BOT_HEADERS
     await resetBetweenChecks();
     await clearRejectKeys();
     await redis.set(rejectCounterKey("BOT_UA", DAY), "3");
@@ -327,7 +304,6 @@ async function main(): Promise<void> {
       `spamClicks=${r7?.spamClicks}`,
     );
 
-    // ---------------------------------------------------------------- (R8) rateLimited = RATE_LIMIT
     await resetBetweenChecks();
     await clearRejectKeys();
     await redis.set(rejectCounterKey("RATE_LIMIT", DAY), "7");
@@ -339,7 +315,6 @@ async function main(): Promise<void> {
       `rateLimited=${r8?.rateLimited}`,
     );
 
-    // ---------------------------------------------------------------- (R9) outOfWindow = OUT_OF_WINDOW
     await resetBetweenChecks();
     await clearRejectKeys();
     await redis.set(rejectCounterKey("OUT_OF_WINDOW", DAY), "4");
@@ -351,7 +326,6 @@ async function main(): Promise<void> {
       `outOfWindow=${r9?.outOfWindow}`,
     );
 
-    // ---------------------------------------------------------------- (R10) MAX protects ClickLog history
     await resetBetweenChecks();
     await clearRejectKeys();
     const { campaignId: c10, linkId: l10 } = await ensureProbeCampaign();
@@ -371,7 +345,6 @@ async function main(): Promise<void> {
       `validClicks=${row10?.validClicks}`,
     );
 
-    // ---------------------------------------------------------------- (R11) MAX protects reject history
     await resetBetweenChecks();
     await clearRejectKeys();
     await redis.set(rejectCounterKey("BOT_UA", DAY), "3");
@@ -386,7 +359,6 @@ async function main(): Promise<void> {
       `spamClicks=${r11?.spamClicks}`,
     );
 
-    // ---------------------------------------------------------------- (R12) dry-run writes nothing
     await resetBetweenChecks();
     const { campaignId: c12, linkId: l12 } = await ensureProbeCampaign();
     await createClick({ campaignId: c12, linkId: l12, visitorSessionId: null, stage: "REQUEST", isValid: true, createdAt: at(DAY, 9 * HOUR_MS) });
@@ -399,7 +371,6 @@ async function main(): Promise<void> {
       `apply=${r12.apply} rowsWritten=${r12.rowsWritten} before=${before} after=${after}`,
     );
 
-    // ---------------------------------------------------------------- (R13) orphan not merged
     await resetBetweenChecks();
     await clearRejectKeys();
     const { campaignId: c13 } = await ensureProbeCampaign();
@@ -417,7 +388,6 @@ async function main(): Promise<void> {
       `orphanClicks=${day13?.orphanClicks} linkRows=${day13?.linkRows}`,
     );
 
-    // ---------------------------------------------------------------- (R14) writer self-test
     await resetBetweenChecks();
     await clearRejectKeys();
     const { campaignId: c14, linkId: l14 } = await ensureProbeCampaign();
@@ -438,11 +408,9 @@ async function main(): Promise<void> {
     failures += 1;
     console.log(`FAIL  gate threw  [${error instanceof Error ? error.message : String(error)}]`);
   } finally {
-    // Safety net: a mid-run crash must not leave probe rows or clobbered counters behind.
     try {
       await finalCleanup(snapshot);
     } catch {
-      // best effort; a cleanup failure is already reflected by the row checks.
     }
     await disconnectPrisma();
     await disconnectRedis();

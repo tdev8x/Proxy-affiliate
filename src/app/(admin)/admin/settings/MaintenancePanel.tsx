@@ -14,8 +14,6 @@ import {
   syncSettingsCacheAction,
 } from "../_actions/maintenance";
 
-// Types are derived from the Server Action signatures, so a Client Component never imports
-// src/lib/analytics/* (which is server-only) or duplicates the contract by hand.
 type PreviewResult = Extract<
   Awaited<ReturnType<typeof previewMaintenanceAction>>,
   { ok: true }
@@ -80,7 +78,6 @@ export function MaintenancePanel() {
             `đã xoá ${applied.retentionDeletedClicks} ClickLog thuộc ${applied.retentionDeletedDays.length} ngày ` +
             `và ${applied.retentionDeletedRejectKeys} khoá reject.`,
         });
-        // The stored preview now describes a state that no longer exists.
         setPreview(null);
         setConfirmOpen(false);
         router.refresh();

@@ -7,7 +7,6 @@ const directory = "runtime/web";
 const file = directory + "/setup-token";
 const format = /^[a-f0-9]{64}$/;
 
-// Bootstrap and the first account creation must make the empty-table decision serially.
 export async function lockSetup(tx: Prisma.TransactionClient): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(63421309)`;
 }

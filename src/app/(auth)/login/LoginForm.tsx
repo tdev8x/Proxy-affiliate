@@ -20,8 +20,6 @@ export function LoginForm({ next, defaultEmail }: LoginFormProps) {
   const [state, formAction, pending] = useActionState(loginAction, INITIAL_STATE);
 
   return (
-    // noValidate is deliberately absent: native required validation stays on, and the
-    // Server Action re-validates regardless of what the browser did.
     <form action={formAction} className="flex flex-col gap-4">
       <Field label="Email" htmlFor="email" required>
         <Input
@@ -53,7 +51,6 @@ export function LoginForm({ next, defaultEmail }: LoginFormProps) {
         </p>
       ) : null}
 
-      {/* `next` rides on the submit button, so the form keeps exactly two inputs. */}
       <Button type="submit" name="next" value={next} loading={pending}>
         Đăng nhập
       </Button>

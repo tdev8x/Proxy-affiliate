@@ -1,4 +1,3 @@
-// ISO 3166-1 alpha-2. The proxy's XX (unknown) and T1 (Tor) are not countries.
 export const COUNTRY_CODES = (
   "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ " +
   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR " +
@@ -18,7 +17,6 @@ export function normalizeCountry(raw: unknown): string | null {
 
 type GeoMode = "OFF" | "PREFER_LOCAL" | "STRICT_LOCAL";
 
-// Apply only after mandatory eligibility filters, before the weighted platform draw.
 export function geoPool<T extends { countryCode: string | null }>(
   links: T[], mode: GeoMode, visitorCountry: string,
 ): T[] {

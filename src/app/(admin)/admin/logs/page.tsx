@@ -16,15 +16,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/**
- * /admin/logs — the ClickLog browser.
- *
- * Auth is the (admin) layout's job (verifySessionCookie + cookie gate). This page deliberately
- * does NOT read the session cookie or re-implement the gate.
- *
- * Pagination is keyset over (createdAt DESC, id DESC): the cursor is an anchor into the
- * index, not an offset. `take: limit + 1` fetches one extra row purely to answer hasNext.
- */
 export default async function LogsPage({
   searchParams,
 }: {
@@ -36,11 +27,6 @@ export default async function LogsPage({
   const cursor = query.cursor !== null ? decodeCursor(query.cursor) : null;
   const daysStart = new Date(Date.now() - query.days * DAY_MS);
 
-  // Base filter: only the combinations the ClickLog index table supports.
-  // - createdAt >= daysStart always (range on [createdAt]).
-  // - isValid / campaignId / country / reason / q are optional; each rides on the range.
-  // - stage is applied ONLY together with campaignId: the covering index is
-  //   [campaignId, stage, createdAt], and a lone stage filter has no supporting index.
   const baseWhere: Prisma.ClickLogWhereInput = { createdAt: { gte: daysStart } };
   if (query.isValid !== null) baseWhere.isValid = query.isValid;
   if (query.campaignId !== null) baseWhere.campaignId = query.campaignId;
@@ -49,13 +35,6 @@ export default async function LogsPage({
   if (query.reason !== null) baseWhere.rejectReason = query.reason;
   if (query.q !== null) baseWhere.id = { startsWith: query.q };
 
-  // Direction. Page 2+ is reached with a single opaque cursor. "Next" walks older rows via
-  // the lt keyset tuple below. "Prev" must walk NEWER rows, so it carries nav=prev and uses
-  // the mirrored gt tuple — without that, a first-row anchor would shift the window forward
-  // by one row instead of going back. nav is read straight from the raw params so it stays
-  // out of the LogsQuery contract (parseLogsQuery ignores unknown params). dir stays reserved
-  // for the documented sort contract (§4.1: &sort=createdAt|clicks&dir=asc|desc) and is never
-  // used for pagination.
   const rawNav = params.nav;
   const goPrev = (Array.isArray(rawNav) ? rawNav[0] : rawNav) === "prev";
 
@@ -72,7 +51,6 @@ export default async function LogsPage({
       };
       orderBy = [{ createdAt: "asc" }, { id: "asc" }];
     } else {
-      // Keyset tuple for the next page: strictly "before" the anchor in (createdAt, id) DESC.
       where = {
         ...baseWhere,
         OR: [
@@ -87,10 +65,6 @@ export default async function LogsPage({
   const [fetched, total, campaigns] = await Promise.all([
     prisma.clickLog.findMany({
       where,
-      // Explicit select, never the full row: this object is passed as props to a client
-      // component, so every selected field is serialised into the RSC flight payload in
-      // the HTML. Selecting the whole row leaked both full 64-char hashes into view-source
-      // while the UI showed only 8 characters (Q9).
       select: {
         id: true,
         linkId: true,
@@ -106,14 +80,10 @@ export default async function LogsPage({
       orderBy,
       take: query.limit + 1,
     }),
-    // Total for the filter ignoring the cursor: everything the current filters match,
-    // not just what remains after the anchor.
     prisma.clickLog.count({ where: baseWhere }),
     prisma.campaign.findMany({ select: { id: true, slug: true }, orderBy: { slug: "asc" } }),
   ]);
 
-  // Hash values are selected for the server-side display projection, then reduced before
-  // crossing the RSC boundary. The client only ever receives the Q9-visible prefix.
   const displayFetched = fetched.map((row) => ({ ...row, ipHash: row.ipHash.slice(0, 8) }));
   const overflow = displayFetched.length > query.limit;
 
@@ -125,15 +95,13 @@ export default async function LogsPage({
     hasPrev = false;
     rows = overflow ? displayFetched.slice(0, query.limit) : displayFetched;
   } else if (goPrev) {
-    // Ascending fetch: the row closest to the anchor comes first. Trim the extra NEWEST row
-    // (it proves a page further up exists) then reverse to the DESC display order.
     const trimmed = overflow ? displayFetched.slice(0, query.limit) : displayFetched;
     rows = [...trimmed].reverse();
-    hasPrev = overflow; // more, newer rows exist above this page
-    hasNext = true; // we arrived from a page below, so older rows always exist
+    hasPrev = overflow;
+    hasNext = true;
   } else {
     hasNext = overflow;
-    hasPrev = true; // any page reached by a next cursor has newer rows before it
+    hasPrev = true;
     rows = overflow ? displayFetched.slice(0, query.limit) : displayFetched;
   }
 

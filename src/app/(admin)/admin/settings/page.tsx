@@ -8,16 +8,6 @@ import { SettingsForm } from "./SettingsForm";
 
 export const dynamic = "force-dynamic";
 
-/**
- * /admin/settings (A6b.2) — the 15-key settings editor plus the two D44 maintenance controls.
- *
- * Auth is the (admin) layout's job: the whole segment is gated by verifySessionCookie there, so
- * this page neither reads the cookie nor calls assertAdmin. Every Server Action behind the
- * controls performs its own assertAdmin("setting.write") gate, so this page adds no auth call.
- *
- * The page now reads settings on the server on every request (force-dynamic) and passes the
- * plain primitives to the client form. The actions gate themselves; nothing here is a write path.
- */
 export default async function SettingsPage() {
   const settings = await getSettings(SETTING_KEYS);
 

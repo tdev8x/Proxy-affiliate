@@ -19,10 +19,6 @@ import type { SettingKey } from "@/lib/settings/keys";
 
 import { settingUpdateAction } from "../_actions/settings";
 
-// HTML keys (safe_mode_html, thankyou_html) are served verbatim by /r/[slug] and /api/claim
-// with no CSP and no sanitizer. The trust boundary is a single trusted OWNER operator, so this
-// form deliberately does not sanitize them — sanitizing would break the arbitrary-operator-HTML
-// feature. If the role model ever widens beyond one trusted OWNER, A8 must add sanitization.
 
 type Primitive = string | number | boolean;
 type DraftValue = string | boolean;
@@ -116,8 +112,6 @@ export function SettingsForm({ snapshot }: SettingsFormProps) {
     setErrors({});
     let failed = false;
 
-    // Sequential on purpose: a parallel burst would race cfgver:counter and scatter audit order.
-    // A failed key does not stop the loop; its error is shown inline and the rest still save.
     for (const key of dirtyKeys) {
       const meta = SETTING_FORM_META[key];
       const draftValue = draft[key];

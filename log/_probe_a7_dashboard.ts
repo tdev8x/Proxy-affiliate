@@ -1,21 +1,3 @@
-
-// A7 gate — Dashboard overview with real data (ClickLog aggregation, read-only).
-//
-// Covers: parseDashboardWindow matrix, Vietnam window start, empty-DB shape, valid/invalid
-// click counting, visitor dedup, NULL visitorSessionId, window exclusion, Vietnam bucketing
-// proof, retention health, degraded path, static page/component contracts, self-detect,
-// and self-restore in finally.
-//
-// DB-backed: it inserts ClickLog/VisitorSession rows with explicit ids (captured at insert
-// time) and deletes exactly those ids in the finally, restoring ClickLog to its pre-run
-// count (0 today). All timestamps are written with `to_timestamp(<epoch>) AT TIME ZONE 'UTC'`
-// because Prisma maps DateTime to `timestamp(3)` WITHOUT time zone and the session TZ is
-// Asia/Ho_Chi_Minh: a bare timestamptz would shift every row by +7h.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a7_dashboard.ts
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -36,7 +18,6 @@ import { fromVietnamInput, vietnamDateTime } from "@/lib/report-time";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 type PrismaClient = ReturnType<typeof getPrisma>;
@@ -65,12 +46,10 @@ function stripComments(source: string): string {
 
 const DAY_MS = 86_400_000;
 
-// Ids of every row this probe creates, captured at insert time, so finally deletes exactly
-// its own rows and nothing else.
 const probeClickIds: string[] = [];
 const probeVisitorSessionIds: string[] = [];
 
-const PRE_RUN_CLICKLOG = 0; // measured census this turn: ClickLog=0
+const PRE_RUN_CLICKLOG = 0;
 
 async function waitForRedisReady(redis: RedisClient): Promise<void> {
   if (redis.status === "ready") return;
@@ -135,22 +114,13 @@ async function runChecks(): Promise<void> {
   const redis = getRedis();
   await waitForRedisReady(redis);
 
-  // Common reference point for every inserted row: today's Vietnam midnight.
   const base = new Date(new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()) + "T00:00:00+07:00");
-  // Rows must be in the PAST (getDashboardMetrics filters `createdAt <= now`) while still
-  // landing in today's Vietnam bucket (P8 asserts the yesterday bucket holds exactly one row).
-  // Anchoring at `midnight + 1h..7h` broke the suite whenever it ran between 00:00 and 06:59
-  // UTC, because those instants were still in the future and were filtered out. Anchor them
-  // backwards from "now" instead: `now - k*step` is always < now, and since step is at most
-  // 1/8 of the elapsed day, `now - 6*step` stays after midnight.
   const nowMs = Date.now();
   const elapsedMs = Math.max(nowMs - base.getTime(), 1);
   const stepMs = Math.max(1, Math.min(3_600_000, Math.floor(elapsedMs / 8)));
   const atSec = (index: number): number => (nowMs - index * stepMs) / 1000;
-  // Captured during P4 for the combined P14 self-detect check.
   let p14FabricatedRejected = false;
 
-  // ------------------------------------------------------------------ P0: host vs database clock marker
   {
     let ok = false;
     let detail = "no marker";
@@ -171,7 +141,6 @@ async function runChecks(): Promise<void> {
     record(ok, "(P0) Postgres and Node clocks agree within 60s (cleanup marker valid)", detail);
   }
 
-  // ------------------------------------------------------------------ P1: parseDashboardWindow matrix
   {
     const accepted = [7, 14, 30, "7", "14", "30"];
     const rejected = [null, undefined, "", "abc", "0", "31", "365", "-7", "7.5", ["7", "14"], {}];
@@ -184,7 +153,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P2: window start agreement
   {
     const now = new Date();
     const independentStart = (days: number) =>
@@ -195,7 +163,6 @@ async function runChecks(): Promise<void> {
     record(ok, "(P2) dashboardWindowStart equals Vietnam midnight - (days-1) days for 7/14/30", `ok=${ok}`);
   }
 
-  // ------------------------------------------------------------------ P3: Empty-DB shape
   {
     const metrics = await getDashboardMetrics(7);
     const ok =
@@ -216,7 +183,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P4: 3 valid (1 REDIRECT) + 1 invalid
   {
     await insertVisitorSession(prisma, "vs_a7_1", "key_a7_1", atSec(1));
     await insertVisitorSession(prisma, "vs_a7_2", "key_a7_2", atSec(2));
@@ -226,7 +192,7 @@ async function runChecks(): Promise<void> {
     await insertClickLog(prisma, "cl_a7_1", "vs_a7_1", "REQUEST", true, atSec(1));
     await insertClickLog(prisma, "cl_a7_2", "vs_a7_2", "REQUEST", true, atSec(2));
     await insertClickLog(prisma, "cl_a7_3", "vs_a7_3", "REDIRECT", true, atSec(3));
-    await insertClickLog(prisma, "cl_a7_4", "vs_a7_4", "REQUEST", false, atSec(4)); // invalid
+    await insertClickLog(prisma, "cl_a7_4", "vs_a7_4", "REQUEST", false, atSec(4));
 
     const metrics = await getDashboardMetrics(7);
     const label = conversionLabel(metrics);
@@ -242,12 +208,10 @@ async function runChecks(): Promise<void> {
       `clicks=${metrics.clicks} visitors=${metrics.visitors} conversions=${metrics.conversions} label=${label}`,
     );
 
-    // P14 self-detect control (part A): fabricated expectation must FAIL the same comparator.
     const fabricatedOk = metrics.clicks === 999;
     p14FabricatedRejected = !fabricatedOk;
   }
 
-  // ------------------------------------------------------------------ P5: second invalid row changes nothing
   {
     await insertClickLog(prisma, "cl_a7_6", "vs_a7_4", "REQUEST", false, atSec(5));
     const metrics = await getDashboardMetrics(7);
@@ -255,7 +219,6 @@ async function runChecks(): Promise<void> {
     record(ok, "(P5) second invalid row: clicks/visitors/conversions unchanged", `clicks=${metrics.clicks} visitors=${metrics.visitors} conversions=${metrics.conversions}`);
   }
 
-  // ------------------------------------------------------------------ P6: NULL visitorSessionId counts clicks not visitors
   {
     await insertClickLog(prisma, "cl_a7_7", null, "REQUEST", true, atSec(6));
     const metrics = await getDashboardMetrics(7);
@@ -263,7 +226,6 @@ async function runChecks(): Promise<void> {
     record(ok, "(P6) NULL visitorSessionId counts a click but not a visitor: clicks=3 visitors=2", `clicks=${metrics.clicks} visitors=${metrics.visitors}`);
   }
 
-  // ------------------------------------------------------------------ P7: window exclusion (-8 days absent in 7, present in 14)
   {
     const minus8 = new Date(base.getTime() - 8 * DAY_MS);
     await insertVisitorSession(prisma, "vs_a7_7", "key_a7_7", minus8.getTime() / 1000);
@@ -275,7 +237,6 @@ async function runChecks(): Promise<void> {
     record(ok, "(P7) row at -8 days absent from 7-day, present in 14-day", `m7.clicks=${m7.clicks} m14.clicks=${m14.clicks} m7.visitors=${m7.visitors} m14.visitors=${m14.visitors}`);
   }
 
-  // ------------------------------------------------------------------ P8: Vietnam bucketing proof
   {
     const oneMsBefore = base.getTime() - 1;
     const exactlyStart = base.getTime();
@@ -307,7 +268,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P9: retention health
   {
     const freshHealth = await getRetentionHealth();
     const freshOk = freshHealth.overRetention === false && freshHealth.rowCount > 0;
@@ -326,7 +286,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P10: degraded path (static)
   {
     const source = stripComments(readSource("src/lib/admin/dashboard.ts"));
     const prismaCallCount = (source.match(/getPrisma\(\)/g) ?? []).length;
@@ -355,7 +314,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P11: static page contract
   {
     const source = stripComments(readSource("src/app/(admin)/admin/page.tsx"));
     const ok =
@@ -370,7 +328,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P12: static dashboard.ts contract
   {
     const source = stripComments(readSource("src/lib/admin/dashboard.ts"));
     const ok =
@@ -390,7 +347,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P13: static component contracts
   {
     const banner = stripComments(readSource("src/components/admin/SafeModeBanner.tsx"));
     const card = stripComments(readSource("src/components/admin/StatCard.tsx"));
@@ -408,10 +364,7 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P14: SELF-DETECT
   {
-    // Fabricated expectation must fail the same comparator as P4 (proved during P4 above),
-    // and removing one inserted row must change the measured count.
     const beforeRemove = (await getDashboardMetrics(7)).clicks;
     await prisma.$executeRaw`DELETE FROM "ClickLog" WHERE "id" = 'cl_a7_1'`;
     const afterRemove = (await getDashboardMetrics(7)).clicks;
@@ -424,12 +377,7 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P15: token-mode triple (D69)
   {
-    // One served click in token mode writes three ClickLog rows (REQUEST + LANDING_VIEW +
-    // REDIRECT), all valid and sharing one visitorSessionId at the same instant. D69 is closed
-    // iff that adds exactly 1 click, 1 visitor and 1 conversion, while the stage-explicit
-    // funnel gains exactly 1 per stage. Measured as deltas because earlier checks inserted rows.
     const t = atSec(0);
     const before = await getDashboardMetrics(7);
     const beforeFunnel = await getDashboardFunnel(7);
@@ -458,7 +406,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P16: chart/click invariant
   {
     const m7 = await getDashboardMetrics(7);
     const m14 = await getDashboardMetrics(14);
@@ -474,7 +421,6 @@ async function runChecks(): Promise<void> {
       `sum7=${sum(m7.chart)} clicks7=${m7.clicks} len7=${m7.chart.length} sum14=${sum(m14.chart)} clicks14=${m14.clicks} len14=${m14.chart.length}`,
     );
   }
-  // Fixed instants check the first and last included millisecond, independent of the host clock.
   const midnight = new Date("2024-01-01T00:00:00+07:00");
   const last = new Date("2024-01-07T23:59:59.999+07:00");
   const epoch = midnight.getTime();
@@ -501,7 +447,6 @@ async function restore(): Promise<void> {
   const redis = getRedis();
   await waitForRedisReady(redis);
 
-  // Delete exactly the ClickLog rows we created, then the VisitorSession rows we created.
   for (const id of probeClickIds) {
     try {
       await prisma.$executeRaw`DELETE FROM "ClickLog" WHERE "id" = ${id}`;

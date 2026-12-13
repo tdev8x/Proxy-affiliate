@@ -13,8 +13,6 @@ function isObject(value: unknown): boolean {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Best-effort stringify: audit JSON is operator-supplied but still well-formed JSON, so this
- *  never throws in practice; the catch keeps the component total for any shape anyway. */
 function safeStringify(value: unknown): string {
   try {
     return JSON.stringify(value);
@@ -35,10 +33,6 @@ function valueDisplay(value: unknown): Display {
   return { shown: truncate(full), full };
 }
 
-/**
- * Renders a before/after diff as plain text nodes only. `dangerouslySetInnerHTML` is
- * forbidden: audit JSON is operator-supplied content and must never become markup.
- */
 function renderDiff(before: unknown, after: unknown): ReactNode {
   if (before === null && after === null) {
     return "—";
@@ -88,7 +82,6 @@ function renderDiff(before: unknown, after: unknown): ReactNode {
     );
   }
 
-  // Any non-object value -> its JSON.stringify text.
   const { shown, full } = valueDisplay(after);
   return <span title={full}>{shown}</span>;
 }

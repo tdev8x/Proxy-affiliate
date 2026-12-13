@@ -1,15 +1,6 @@
 import { normalizeCountry } from "@/lib/rotator/geo";
 import { canonicalizeUrl } from "@/lib/rotator/url-hash";
 
-/**
- * Pure validation for the AffiliateLink admin contract. Mirrors campaign-schema.ts: no
- * server-only, no Prisma, no React, no zod — plain TS, all-errors-at-once, Vietnamese
- * messages. URL checks use the scheme chokepoint canonicalizeUrl, so an admin-created
- * destinationUrl can never be a scheme the rotator would refuse to serve.
- *
- * Existence of campaignId is NOT checked here; that belongs to the mutation layer (links.ts),
- * which is the only layer with a DB handle. Parse = shape only.
- */
 
 const MAX_TAGS = 32;
 const MAX_TAG_CHARS = 64;
@@ -41,7 +32,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** string (comma-separated) or array of strings. Returns null when the input is unusable. */
 function coerceTags(input: unknown): readonly string[] | null {
   if (Array.isArray(input)) {
     return input.every((item) => typeof item === "string") ? (input as readonly string[]) : null;
@@ -56,7 +46,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
   const record = isPlainObject(raw) ? raw : {};
   const errors: Record<string, string> = {};
 
-  // --- campaignId (shape only; existence is a mutation-layer concern) ---
   const campaignIdRaw = record.campaignId;
   let campaignIdValue = "";
   if (typeof campaignIdRaw === "string" && campaignIdRaw.trim().length > 0) {
@@ -65,7 +54,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     errors.campaignId = "Chiến dịch không hợp lệ.";
   }
 
-  // --- label ---
   const labelRaw = record.label;
   let labelValue = "";
   if (typeof labelRaw === "string") {
@@ -79,7 +67,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     errors.label = "Nhãn bắt buộc, từ 1 đến 200 ký tự (sau khi trim).";
   }
 
-  // --- destinationUrl ---
   const urlRaw = record.destinationUrl;
   let destinationUrlValue = "";
   if (typeof urlRaw === "string") {
@@ -99,7 +86,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     errors.countryCode = "Nhập mã quốc gia gồm hai chữ cái, ví dụ VN, hoặc để trống.";
   }
 
-  // --- provider ---
   const providerRaw = record.provider;
   let provider: LinkProvider = "OTHER";
   if (providerRaw === undefined || providerRaw === null) {
@@ -110,7 +96,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     errors.provider = "Nền tảng không hợp lệ.";
   }
 
-  // --- weight ---
   const weightRaw = record.weight;
   let weight = 0;
   let weightValid = false;
@@ -122,7 +107,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     errors.weight = "Trọng số phải là số nguyên từ 0 đến 10 000.";
   }
 
-  // --- role ---
   const roleRaw = record.role;
   let role: LinkRoleValue = "DEAL";
   if (roleRaw === undefined || roleRaw === null) {
@@ -133,7 +117,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     errors.role = "Vai trò phải là HUB hoặc DEAL.";
   }
 
-  // --- tags ---
   const coerced = coerceTags(record.tags);
   let tags: string[] = [];
   if (coerced === null) {
@@ -161,7 +144,6 @@ export function parseLinkInput(raw: unknown): LinkParseResult {
     }
   }
 
-  // --- isActive ---
   const activeRaw = record.isActive;
   let isActive = true;
   if (activeRaw === undefined) {

@@ -5,35 +5,12 @@ import sanitizeHtml from "sanitize-html";
 import { writeAuditLog } from "@/lib/admin/audit";
 import { getPrisma } from "@/lib/db/prisma";
 
-/**
- * /admin/changelog — CRUD for the PublicChangelog announcement table (A8d). PublicChangelog
- * rows are operator-authored HTML announcements (safe-mode notices, maintenance windows). The
- * PUBLIC rendering of these rows lives in a separate repo (design §7.5) and is permanently out
- * of scope here; this repo only owns the admin CRUD and the write-path sanitization.
- *
- * Three load-bearing rules, NOT to be "improved" here:
- *
- * 1. SANITIZE ON EVERY WRITE. bodyHtml is always run through sanitizeChangelogHtml() and
- *    `sanitizedAt` is stamped on every create and every body update (design §5.3). The stored
- *    bodyHtml is therefore always the sanitized form; snapshot() persists that stored value in
- *    the audit row, never the raw input.
- *
- * 2. TITLE IS DATA, NOT HTML. The title column is stored verbatim and is only ever rendered
- *    through React escaping (the admin preview escapes text; the public renderer is another
- *    repo). It is never sanitized as HTML — sanitizing it would corrupt a legitimately literal
- *    title. The length cap is counted in CODE POINTS (Postgres CHARACTER semantics on
- *    VarChar(160)), not UTF-16 units.
- *
- * 3. POSTGRES ONLY. This domain never reads settings, never touches Redis. Keeping the Redis
- *    keyspace cold is required so `_probe_d59_gate` stays green (it asserts DBSIZE=1).
- */
 
-export const CHANGELOG_TITLE_MAX = 160; // code points, matches column VarChar(160)
-export const CHANGELOG_BODY_MAX = 20_000; // UTF-16 units of RAW input, product cap
-export const CHANGELOG_LIST_MAX = 100; // page cap, honest truncated flag
+export const CHANGELOG_TITLE_MAX = 160;
+export const CHANGELOG_BODY_MAX = 20_000;
+export const CHANGELOG_LIST_MAX = 100;
 export const CHANGELOG_ENTITY_TYPE = "changelog";
 
-/** Fixed tag whitelist (design Q13). Nothing else survives sanitization. */
 const SANITIZE_OPTIONS: Readonly<sanitizeHtml.IOptions> = Object.freeze({
   allowedTags: [
     "p",
@@ -73,7 +50,6 @@ export type ChangelogWriteResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "INVALID_INPUT" | "NOT_FOUND" | "SAVE_FAILED" };
 
-/** One row as it crosses the RSC boundary: dates are serialized to ISO strings here. */
 export type ChangelogRow = {
   readonly id: string;
   readonly title: string;
@@ -102,24 +78,10 @@ type ChangelogSnapshot = {
   readonly bodyHtml: string;
 };
 
-/**
- * Sanitizes an operator-supplied body against the fixed whitelist. Pure and deterministic:
- * the same input always yields the same output (no timestamps, no randomness). Disallowed
- * tags are DISCARDED (script/style/iframe content dropped entirely; wrappers like div are
- * unwrapped and their text kept), attributes outside `a[href]` are stripped, and non
- * http(s) href schemes are removed.
- */
 export function sanitizeChangelogHtml(raw: string): string {
   return sanitizeHtml(raw, SANITIZE_OPTIONS);
 }
 
-/**
- * Parses and validates raw action input into a ChangelogInput. Pure and independently
- * testable: it does NOT write anything and returns the RAW body (sanitization happens in the
- * CRUD functions). A body that sanitizes to "" (e.g. input that is only `<script>…</script>`)
- * is INVALID_INPUT. The title is trimmed; the body is NOT trimmed (whitespace in HTML is
- * meaningful).
- */
 export function parseChangelogInput(title: unknown, bodyHtml: unknown): ChangelogParseResult {
   if (typeof title !== "string" || typeof bodyHtml !== "string") {
     return { ok: false, reason: "INVALID_INPUT" };
@@ -129,7 +91,6 @@ export function parseChangelogInput(title: unknown, bodyHtml: unknown): Changelo
   if (trimmedTitle.length === 0) {
     return { ok: false, reason: "INVALID_INPUT" };
   }
-  // Code-point count matches Postgres CHARACTER semantics on VarChar(160).
   if ([...trimmedTitle].length > CHANGELOG_TITLE_MAX) {
     return { ok: false, reason: "INVALID_INPUT" };
   }
@@ -146,7 +107,6 @@ export function parseChangelogInput(title: unknown, bodyHtml: unknown): Changelo
 
 const CHANGELOG_ID_PATTERN = /^[a-z0-9]{1,32}$/;
 
-/** Guards an id before it touches Prisma. Anything else maps to the NOT_FOUND path. */
 export function isValidChangelogId(id: unknown): id is string {
   return typeof id === "string" && CHANGELOG_ID_PATTERN.test(id);
 }
@@ -171,7 +131,6 @@ async function audit(
     actorEmail: actor.actorEmail,
     action,
     entityType: CHANGELOG_ENTITY_TYPE,
-    // A changelog cuid is 25 chars <= VarChar(32), so the full id is stored — no slicing.
     entityId,
     before,
     after,
@@ -224,7 +183,6 @@ export async function updateChangelogEntry(
       return { ok: false, reason: "NOT_FOUND" };
     }
     const sanitized = sanitizeChangelogHtml(parsed.value.bodyHtml);
-    // updatedAt is @updatedAt — Prisma manages it; only sanitizedAt is set explicitly.
     const updated = await prisma.publicChangelog.update({
       where: { id },
       data: { title: parsed.value.title, bodyHtml: sanitized, sanitizedAt: new Date() },
@@ -241,7 +199,6 @@ export async function setChangelogPublished(
   id: unknown,
   published: unknown,
 ): Promise<ChangelogWriteResult> {
-  // D65 lesson: a truthy string ("true") or number (1) must NOT pass — strictly boolean.
   if (typeof published !== "boolean") {
     return { ok: false, reason: "INVALID_INPUT" };
   }
@@ -254,7 +211,6 @@ export async function setChangelogPublished(
     if (existing === null) {
       return { ok: false, reason: "NOT_FOUND" };
     }
-    // sanitizedAt is intentionally untouched: only a body change re-stamps it.
     const updated = await prisma.publicChangelog.update({
       where: { id },
       data: { isPublished: published },
@@ -287,11 +243,6 @@ export async function deleteChangelogEntry(
   }
 }
 
-/**
- * Lists up to CHANGELOG_LIST_MAX newest entries with an honest truncated flag. Never throws:
- * a Prisma failure degrades to an empty list with degraded=true so the page shows a warning
- * instead of a 500. Dates are serialized to ISO strings here (the rows cross to a client).
- */
 export async function listChangelog(): Promise<ChangelogListResult> {
   try {
     const rows = await getPrisma().publicChangelog.findMany({

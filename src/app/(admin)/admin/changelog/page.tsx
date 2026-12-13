@@ -11,17 +11,6 @@ export const dynamic = "force-dynamic";
 const SANITIZE_NOTE =
   "HTML được làm sạch phía máy chủ khi lưu — chỉ giữ thẻ trong danh sách cho phép.";
 
-/**
- * /admin/changelog — the PublicChangelog CRUD surface (A8d).
- *
- * Auth is the (admin) layout's job: the whole segment is gated by verifySessionCookie there,
- * so this page neither reads the session cookie nor calls assertAdmin. Every Server Action
- * behind ChangelogTable performs its own assertAdmin("changelog.write") gate.
- *
- * The page reads via listChangelog() only — no settings, no Redis, no searchParams, no
- * pagination. Volume is tiny, so the 100-row cap plus an honest "truncated" note is enough.
- * These rows are PUBLIC-facing announcements, so the description and note make that explicit.
- */
 export default async function ChangelogPage() {
   const { rows, truncated, degraded } = await listChangelog();
 

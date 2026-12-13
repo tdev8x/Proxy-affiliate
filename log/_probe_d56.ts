@@ -1,19 +1,3 @@
-// Probe #16-D56/D57/D58 — out-of-window counter, named import, runtime reason guard.
-// Run: npx tsx --conditions=react-server log/_probe_d56.ts
-//
-// Prints PASS/FAIL per case with measured values and exits non-zero on any FAIL. Every DB row
-// and Redis key the probe creates is deleted by name, and the probe asserts each family is
-// back to its pre-run state in the finally block.
-//
-// D57/D59: this probe never uses a key or day bucket real traffic also uses. Every route call
-// is made from a FIXED, deterministic TEST-NET-2 address taken from module-level PROBE_IPS,
-// so the rl:ip:min/day keys and VisitorSession rows it creates are deletable by name. Each
-// route call carries a fixed aff_vid cookie whose visitorKey the probe derives itself, so the
-// session row is deleted by that exact key rather than by a "delete the newest N" heuristic.
-//
-// The real today's reject bucket (rl:rej:*:<today>) is likewise restored from a pre-run
-// snapshot rather than deleted, so traffic the probe cannot tell apart from its own write is
-// never destroyed.
 import fs from "node:fs";
 
 import { GET } from "@/app/r/[slug]/route";
@@ -33,7 +17,6 @@ import { deriveVisitorKey } from "@/lib/visitor/identity";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 type Redis = ReturnType<typeof getRedis>;
@@ -50,22 +33,15 @@ const REASONS = ["BOT_UA", "BOT_HEADERS", "RATE_LIMIT", "OUT_OF_WINDOW"] as cons
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
-/**
- * ONE FIXED TEST-NET-2 ADDRESS PER ROUTE-LEVEL CALL SITE. Random IPs made cleanup by name
- * impossible: ip() returned a different dotted quad per call, so the probe could not know
- * which rl:ip:min/day keys it created. Deterministic addresses make by-name deletion exact.
- * One more entry than route-level cases exist so the set can never be reused ambiguously.
- */
 const PROBE_IPS: readonly string[] = [
-  "198.51.100.41", // (3) past campaign
-  "198.51.100.50", // (4) future campaign
-  "198.51.100.102", // (5) missing campaign
-  "198.51.100.189", // (6) inactive campaign
-  "198.51.100.237", // (7) safe mode
-  "198.51.100.11", // (9) counter-broken body
+  "198.51.100.41",
+  "198.51.100.50",
+  "198.51.100.102",
+  "198.51.100.189",
+  "198.51.100.237",
+  "198.51.100.11",
 ] as const;
 
-/** One deterministic cookie value per route-level call site, so the visitorKey is known. */
 const PROBE_VISITOR_VALUES: readonly string[] = PROBE_IPS.map((_, index) =>
   Buffer.alloc(32, index + 1).toString("base64url"),
 );
@@ -162,7 +138,6 @@ function describeCounters(snapshot: readonly CounterSnapshot[]): string {
     .join(" ");
 }
 
-/** Names of the reject-counter keys for real "today", restored (not destroyed) in the finally block. */
 const todayRejectKeys = REASONS.map((reason) => rejectCounterKey(reason, utcDayKey(new Date())));
 
 type CounterSnapshot = { readonly key: string; readonly existed: boolean; readonly value: number | null };
@@ -212,7 +187,6 @@ async function main(): Promise<void> {
 
   const today = utcDayKey(new Date());
 
-  // D57/D59: snapshot the real today reject bucket before any route call runs.
   const todayBaseline = await snapshotCounters(redis, todayRejectKeys);
 
   const visitorKeys = PROBE_VISITOR_VALUES.map((value) => deriveVisitorKey(value));
@@ -238,7 +212,6 @@ async function main(): Promise<void> {
   const past = new Date(Date.now() - 60_000);
   const future = new Date(Date.now() + 3_600_000);
 
-  // settings:* entries this run warmed, deleted only by diff (never a blanket DEL, P1-4).
   const settingKeysBefore = await redis.keys(`${REDIS_KEY_PREFIX_SETTING}*`);
 
   try {
@@ -317,13 +290,11 @@ async function main(): Promise<void> {
     const brokenBody = await brokenResponse.text();
     check("(9) out-of-window body is byte-identical when counter fails", brokenResponse.status === windowResponse.status && brokenBody === windowBody, `status=${brokenResponse.status} identical=${brokenBody === windowBody}`);
   } finally {
-    // ---------------------------------------------------------------- cleanup
     try {
       await setSafe(Boolean(originalEnabled));
       await prisma.systemSetting.update({ where: { key: "safe_mode_until" }, data: { valueJson: originalUntil } });
       await invalidateSettingCache("safe_mode_until");
     } catch {
-      // Best effort.
     }
 
     if (createdIds.length > 0) {
@@ -332,8 +303,6 @@ async function main(): Promise<void> {
       await prisma.campaign.deleteMany({ where: { id: { in: createdIds } } });
     }
 
-    // VisitorSession rows are deleted by the exact visitorKeys this probe computed from its
-    // own deterministic cookies — never "delete the newest 5" or any other heuristic.
     let visitorSessionsRestored = false;
     try {
       await prisma.visitorSession.deleteMany({ where: { visitorKey: { in: visitorKeys } } });
@@ -343,7 +312,6 @@ async function main(): Promise<void> {
       visitorSessionsRestored = false;
     }
 
-    // Every rl:ip:min/day key the probe's route calls built, one per PROBE_IP, by name.
     let ipKeysAbsent = false;
     try {
       await deleteRateIpKeys(redis);
@@ -352,7 +320,6 @@ async function main(): Promise<void> {
       ipKeysAbsent = false;
     }
 
-    // Only settings:* entries this run created (not present in settingKeysBefore) are deleted.
     let warmedSettingsGone = false;
     try {
       const current = await redis.keys(`${REDIS_KEY_PREFIX_SETTING}*`);
@@ -368,7 +335,6 @@ async function main(): Promise<void> {
       warmedSettingsGone = false;
     }
 
-    // The real today reject bucket is restored from its pre-run snapshot, never destroyed.
     let countersRestored = false;
     try {
       await restoreCounters(redis, todayBaseline);
@@ -389,9 +355,6 @@ async function main(): Promise<void> {
     check("(cleanup) settings:* keys the probe warmed are gone", warmedSettingsGone, `warmedBeforeCount=${settingKeysBefore.length}`);
     check("(cleanup) today's reject counters restored, not destroyed", countersRestored, `baseline=${describeCounters(todayBaseline)}`);
 
-    // Positive control: dirtied-key variant — the cleanup routine must remove a key it did
-    // not create but that shares its family. If this never succeeds against a known-dirty
-    // state, the absence checks above prove nothing.
     {
       const controlIp = probeIp(0);
       const [controlKey] = rateIpKeys(controlIp);
@@ -409,7 +372,6 @@ async function main(): Promise<void> {
         try {
           await redis.del(controlKey);
         } catch {
-          // The control key is probe-owned; the probe key-set assertion below reports residue.
         }
       }
       check("(cleanup) positive control: a re-dirtied rl:ip:min key is removed by the cleanup routine", controlOk, detail);

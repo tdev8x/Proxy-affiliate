@@ -10,17 +10,6 @@ import {
   type ChangelogWriteResult,
 } from "@/lib/admin/changelog";
 
-/**
- * Server Actions for the /admin/changelog write contract (A8d). Each action calls
- * assertAdmin("changelog.write") as its FIRST statement, unwrapped — ".write" already implies
- * OWNER. Nothing else lives here: no Prisma, no sanitize-html, no env reads, no client
- * imports. This file is an auth + delegation wrapper over lib/admin/changelog.ts.
- *
- * assertAdmin throws "UNAUTHORIZED" on failure and that throw is deliberately NOT caught.
- * Only errors from the service layer below the gate are caught, and the caught branch returns
- * a constant Vietnamese string (never the raw error, which could leak a connection string or
- * stack).
- */
 
 const ERR_INVALID = "Nội dung changelog không hợp lệ.";
 const ERR_NOT_FOUND = "Không tìm thấy bản ghi changelog.";

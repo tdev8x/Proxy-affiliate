@@ -9,8 +9,6 @@ export default function SecurityError({
   readonly error: Error;
   readonly reset: () => void;
 }) {
-  // A heavy /admin/security gauge read can fail on its own without taking the dashboard shell
-  // down: this boundary only replaces the page segment, keeping the Sidebar/Topbar intact.
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-card border border-border bg-surface px-6 py-16 text-center">
       <h2 className="text-lg font-semibold text-content">Không tải được dữ liệu chống bot</h2>

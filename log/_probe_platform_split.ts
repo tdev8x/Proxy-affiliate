@@ -1,4 +1,3 @@
-// Deterministic draws plus real admin writes -> GET -> ClickLog on the dev database.
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { setPlatformEnabled, setPlatformWeight } from "@/lib/admin/platforms";
@@ -35,7 +34,6 @@ function checkDistribution(): void {
     { provider: "LAZADA", isEnabled: true, trafficWeight: 1 },
     { provider: "OTHER", isEnabled: true, trafficWeight: 10_000 },
   ] as const;
-  // Exact strata instead of a flaky statistical tolerance. The third provider has no links.
   const counts = new Map<string, number>();
   for (let i = 0; i < 100; i++) {
     const pool = selectPlatformPool(links, profiles, () => i / 100);
@@ -146,7 +144,6 @@ async function checkRoute(): Promise<void> {
     saved(await updateSetting(actor, geoKey, "PREFER_LOCAL"));
     await serve("no local or global destination falls back", fallback, "US");
   } finally {
-    // Preserve DB timestamps (UTC wall time) and remove only this probe's audit entries.
     try {
       await db.$transaction([
         ...profiles.map((row) => db.$executeRaw`

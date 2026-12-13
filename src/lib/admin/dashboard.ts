@@ -64,10 +64,6 @@ function emptyMetrics(degraded = false): DashboardMetrics {
 
 type Bucket = { day: number | null; clicks: bigint; visitors: bigint; redirects: bigint; views: bigint };
 
-// One statement gives the cards, chart and funnel the same snapshot. GROUPING SETS
-// counts unique sessions over the whole period, including visitors active on multiple days.
-// ClickLog.createdAt is a timestamp without time zone storing UTC. Bind UTC wall times
-// explicitly so neither the database connection nor the Node process selects the day.
 export async function getDashboardMetrics(
   days: DashboardWindow,
   now = new Date(),

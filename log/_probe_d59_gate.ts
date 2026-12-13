@@ -1,16 +1,3 @@
-// D59 gate — probe isolation & ClickLog cleanup. Observes only; it never creates the probe
-// campaigns itself (each probe does that). It runs the 7 isolated probes twice, asserts the
-// global ClickLog / VisitorSession counts are unchanged after EACH round, asserts Redis is
-// byte-identical (key set + values) after each round, and then runs a one-row self-test to
-// prove the detector is not a no-op (inject +1 -> detect -> delete -> restore).
-//
-// Run: npx.cmd tsx --conditions=react-server log/_probe_d59_gate.ts
-//
-// Exactly 12 checks; TOTAL=12/FAILURES=0 is the expected result. (D61 Part 2 made the Redis
-// isolation a permanent contract: the 7 probes now restore every key they touch, and this
-// gate locks that in with R1-RD / R2-RD / SELF-RD / KEEPTTL. D61 Part 3 added (FINAL-RD): the
-// final keyspace assertion is now a real record() check in the .finally, so a mismatch fails
-// the gate instead of only flipping the exit code.)
 import { spawnSync } from "node:child_process";
 
 import { REDIS_KEY_PREFIX_REJECT_COUNTER, REDIS_KEY_VERSION_COUNTER } from "@/lib/config/constants";
@@ -26,7 +13,6 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const PROBES = [
@@ -41,18 +27,13 @@ const PROBES = [
 
 const SELFTEST_SLUG = "probe-d59-selftest";
 
-// Sentinel for the D57 poison path: a no-TTL reject counter the probes must restore to "11".
 const UTC_TODAY = new Date().toISOString().slice(0, 10);
 const SENTINEL_KEY = `${REDIS_KEY_PREFIX_REJECT_COUNTER}bot_ua:${UTC_TODAY}`;
-// Synthetic key for the KEEPTTL discriminator. A 1999 date can never collide with a real
-// UTC day, and it sits under rl:rej: so the value-restore branch applies.
 const KEEPTTL_KEY = `${REDIS_KEY_PREFIX_REJECT_COUNTER}bot_ua:1999-01-01`;
 
 let failures = 0;
 let total = 0;
 
-// Set once the pristine precondition is accepted; the .finally cleanup/assertion is skipped
-// when it is false so a dirty-but-unaccepted Redis is never mutated by the gate.
 let pristineAccepted = false;
 let pristineKeySet: string[] = [];
 
@@ -73,10 +54,6 @@ function fmt(s: Snapshot): string {
   return `click=${s.click} visitor=${s.visitor}`;
 }
 
-// ---------------------------------------------------------------------------------------
-// Probe output parsing (D61 Part 2). runProbe returns parsed FACTS, not just a boolean, so
-// the new checks can assert cold-start skips and the restore count.
-// ---------------------------------------------------------------------------------------
 type ProbeRun = {
   ok: boolean;
   totalContractSeen: boolean;
@@ -85,7 +62,6 @@ type ProbeRun = {
   restored: number | null;
 };
 
-/** Last `TOTAL=<n> FAILURES=<n>` in the stream, or null if none matched the contract. */
 function lastContract(text: string): { total: number; failures: number } | null {
   const re = /TOTAL=(\d+) FAILURES=(\d+)/g;
   let last: { total: number; failures: number } | null = null;
@@ -97,7 +73,6 @@ function lastContract(text: string): { total: number; failures: number } | null 
   return last;
 }
 
-/** Last `group 1` number matched by `re`, or null if the pattern never matched. */
 function lastNumber(re: RegExp, text: string): number | null {
   const g = new RegExp(re.source, "g");
   let last: number | null = null;
@@ -109,7 +84,6 @@ function lastNumber(re: RegExp, text: string): number | null {
   return last;
 }
 
-/** Run one probe; parse its exit status, TOTAL contract, coldStartSkips and restore count. */
 function runProbe(name: string, round: number): ProbeRun {
   const result = spawnSync("npx.cmd", ["tsx", "--conditions=react-server", `log/${name}.ts`], {
     encoding: "utf8",
@@ -127,7 +101,6 @@ function runProbe(name: string, round: number): ProbeRun {
     failures = contract.failures;
     totalContractOk = contract.failures === 0;
   } else if (stdout.includes("TOTAL=")) {
-    // TOTAL= present but not parseable as the contract -> contract breach.
     totalContractOk = false;
   }
 
@@ -149,10 +122,6 @@ function runProbe(name: string, round: number): ProbeRun {
   };
 }
 
-// ---------------------------------------------------------------------------------------
-// Redis key-set + value diff (TTL is deliberately NOT compared: it counts down between
-// snapshots, so comparing it produces unavoidable flake).
-// ---------------------------------------------------------------------------------------
 type RedisDiff = { added: string[]; removed: string[]; changed: string[] };
 
 function diffRedis(before: RedisSnapshot, after: RedisSnapshot): RedisDiff {
@@ -182,9 +151,6 @@ function fmtRedisDiff(d: RedisDiff): string {
 }
 
 async function main(): Promise<void> {
-  // ==================================================================
-  // STEP 1 — pristine precondition. FAIL-FAST, never clean or repair.
-  // ==================================================================
   const pristine = await listAllRedisKeys();
   const pKeys = pristine.keys.slice().sort();
   const stateA = pristine.dbsize === 0;
@@ -199,7 +165,7 @@ async function main(): Promise<void> {
       `dbsize=${pristine.dbsize} keys=[${pKeys.join(", ")}]`,
     );
     pristineAccepted = false;
-    return; // .finally skips cleanup/assertion because we never seeded or mutated anything.
+    return;
   }
 
   console.log(
@@ -208,19 +174,12 @@ async function main(): Promise<void> {
   pristineKeySet = pKeys;
   pristineAccepted = true;
 
-  // ==================================================================
-  // STEP 2 — seed the reject sentinel, then take the `baseline` snapshot.
-  // ==================================================================
-  // No TTL on purpose: TTL must read -1 throughout, which is exactly what KEEPTTL preserves.
   await withStandaloneRedis((redis) => redis.set(SENTINEL_KEY, "11"));
   const redisBaseline = await snapshotRedisKeys();
   const dbBaseline = await snapshot();
 
   const prisma = getPrisma();
 
-  // ==================================================================
-  // STEP 3 — rounds 1 and 2. Snapshot DB + Redis after each round.
-  // ==================================================================
   let allProbesOk = true;
   let restoredSum = 0;
   const coldStartByRound: Record<number, number | null> = { 1: null, 2: null };
@@ -231,7 +190,6 @@ async function main(): Promise<void> {
     for (const name of PROBES) {
       const run = runProbe(name, round);
       if (!run.ok) allProbesOk = false;
-      // A null `restored` means restoreRedisKeys hit its catch path; count it as 0, not unknown.
       restoredSum += run.restored ?? 0;
       if (run.coldStartSkips !== null) coldStartByRound[round] = run.coldStartSkips;
     }
@@ -242,10 +200,6 @@ async function main(): Promise<void> {
   const r1 = afterRound[1]!;
   const r2 = afterRound[2]!;
 
-  // ==================================================================
-  // STEP 4 — the in-step checks, in order. (FINAL-RD is recorded later,
-  // inside .finally, after cleanup — that is check 12.)
-  // ==================================================================
   record(
     r1.click === dbBaseline.click,
     "(R1-CL) ClickLog unchanged after round 1",
@@ -267,8 +221,6 @@ async function main(): Promise<void> {
     `baseline=${dbBaseline.visitor} after=${r2.visitor}`,
   );
 
-  // (ALL) — both rounds must produce coldStartSkips > 0. Both are asserted so a regression
-  // confined to round 1 cannot be masked by round 2. Folded into one check to stay at 11.
   const r1cs = coldStartByRound[1] ?? null;
   const r2cs = coldStartByRound[2] ?? null;
   const allOk = allProbesOk && r1cs !== null && r2cs !== null && r1cs > 0 && r2cs > 0;
@@ -278,7 +230,6 @@ async function main(): Promise<void> {
     `r1cs=${r1cs === null ? "null" : r1cs} r2cs=${r2cs === null ? "null" : r2cs} allOk=${allProbesOk}`,
   );
 
-  // (R1-RD) / (R2-RD) — Redis key set + values identical to `baseline` after each round.
   {
     const diff = diffRedis(redisBaseline, redisAfter[1]!);
     record(
@@ -296,9 +247,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ==================================================================
-  // SELF-TEST — prove the detector reacts to a real +1 row.
-  // ==================================================================
   await prisma.campaign.deleteMany({ where: { slug: SELFTEST_SLUG } });
   const campaign = await prisma.campaign.create({
     data: {
@@ -350,7 +298,6 @@ async function main(): Promise<void> {
     `baseline=${fmt(dbBaseline)} injected=${fmt(injected)}`,
   );
 
-  // Cleanup in the forced FK order (ClickLog -> AffiliateLink -> Campaign), matching D59.
   await prisma.clickLog.deleteMany({ where: { campaignId: campaign.id } });
   await prisma.affiliateLink.deleteMany({ where: { campaignId: campaign.id } });
   await prisma.campaign.deleteMany({ where: { id: campaign.id } });
@@ -364,16 +311,6 @@ async function main(): Promise<void> {
     `baseline=${fmt(dbBaseline)} restored=${fmt(restoredDb)}`,
   );
 
-  // (SELF-RD) — two independent assertions, both required.
-  //  (a) the sentinel still holds "11" with NO expiry, read BEFORE the .finally deletes it.
-  //      KEEPTTL is what keeps ttl at -1; a plain SET on an already-no-TTL key also yields
-  //      -1, so (a) alone cannot prove KEEPTTL survived — that is what (KEEPTTL) below is
-  //      for. Do not "simplify" (KEEPTTL) away.
-  //  (b) the restore path actually fired: sum of parsed `restored` over all 14 probe runs
-  //      >= 2 (expected exactly 1/round from d11a). Use >= 2 so a future extra rl:rej
-  //      producer does not break the gate. This exists because (a) alone is vacuously true
-  //      if d11a crashes before reaching the route: 11 would still equal 11 with nothing
-  //      restored, proving nothing.
   const sentinelState = (await snapshotRedisKeys()).get(SENTINEL_KEY);
   const sentinelVal = sentinelState?.value ?? null;
   const sentinelTtl = sentinelState?.ttl ?? null;
@@ -385,20 +322,14 @@ async function main(): Promise<void> {
     `sentinel=${sentinelVal ?? "absent"} ttl=${sentinelTtl ?? "absent"} restoredSum=${restoredSum}`,
   );
 
-  // (KEEPTTL) — run LAST. Proves restoreRedisKeys preserves a live expiry rather than
-  // re-applying the snapshot's TTL. A naive SET k v1 EX 600 -> snapshot -> restore passes
-  // for BOTH a correct KEEPTTL implementation and a wrong one that substitutes the
-  // snapshot's ttl of 600, so the ttl is shrunk AFTER the snapshot to make them diverge.
   await withStandaloneRedis((redis) => redis.set(KEEPTTL_KEY, "100", "EX", 600));
-  const keepTtlSnapshot = await snapshotRedisKeys(); // records ttl ~600
-  await withStandaloneRedis((redis) => redis.expire(KEEPTTL_KEY, 300)); // ttl now ~300
-  await withStandaloneRedis((redis) => redis.incr(KEEPTTL_KEY)); // value 101, ttl ~300 (INCR keeps ttl)
+  const keepTtlSnapshot = await snapshotRedisKeys();
+  await withStandaloneRedis((redis) => redis.expire(KEEPTTL_KEY, 300));
+  await withStandaloneRedis((redis) => redis.incr(KEEPTTL_KEY));
   await restoreRedisKeys(keepTtlSnapshot);
   const synthState = (await snapshotRedisKeys()).get(KEEPTTL_KEY);
   const synthVal = synthState?.value ?? null;
   const synthTtl = synthState?.ttl ?? null;
-  // 0 < ttl <= 400 is the only stable discriminator: KEEPTTL keeps ~299; a snapshot-ttl
-  // substitution would give ~600, which fails the upper bound.
   const keepTtlOk = synthVal === "100" && synthTtl !== null && synthTtl > 0 && synthTtl <= 400;
   record(
     keepTtlOk,
@@ -409,7 +340,6 @@ async function main(): Promise<void> {
 
 main()
   .catch((error: unknown) => {
-    // A crash is itself a failed gate; record it against the check budget.
     total += 1;
     failures += 1;
     console.log(`FAIL  gate threw  [${error instanceof Error ? error.message : String(error)}]`);
@@ -417,42 +347,30 @@ main()
   .finally(async () => {
     try {
       if (pristineAccepted) {
-        // 1. delete the sentinel key(s) seeded above
         await withStandaloneRedis((redis) => redis.del(SENTINEL_KEY));
-        // 2. delete the synthetic KEEPTTL key (even if the KEEPTTL assertion failed)
         await withStandaloneRedis((redis) => redis.del(KEEPTTL_KEY));
-        // 3. final snapshot of the whole keyspace
         const fin = await listAllRedisKeys();
         const actual = fin.keys.slice().sort();
-        // 4. assert final === pristine ∪ {cfgver:counter}. cfgver:counter is created by the
-        //    app on first read and grows monotonically, so a state-A (empty) pristine becomes
-        //    just {cfgver:counter}. Its VALUE is never asserted — it is never reverted.
         const expectedSet = new Set<string>(pristineKeySet);
         expectedSet.add(REDIS_KEY_VERSION_COUNTER);
         const expected = [...expectedSet].sort();
         const equal =
           actual.length === expected.length && actual.every((key, i) => key === expected[i]);
-        // 5. FINAL-RD is a REAL record() check, not a bare exitCode flip: it increments the
-        //    counters so `EXIT != 0` iff `FAILURES > 0` holds even on a keyspace mismatch.
         record(
           equal,
           "(FINAL-RD) keyspace equals pristine + cfgver:counter",
           `expected=[${expected.join(", ")}] actual=[${actual.join(", ")}]`,
         );
-        // 6. report the final keyspace (the operator greps this line)
         console.log(`FINAL_DBSIZE=${fin.dbsize} keys=[${actual.join(", ")}]`);
       }
     } catch (error: unknown) {
-      // A throw here must not leave FAILURES=0: record it against the check budget too.
       record(
         false,
         "(FINAL-RD) cleanup threw",
         error instanceof Error ? error.message : String(error),
       );
     }
-    // 7. release Postgres
     await disconnectPrisma();
-    // 8. summary — printed LAST, AFTER the FINAL-RD record() call incremented the counters
     console.log(`TOTAL=${total} FAILURES=${failures}`);
     if (failures > 0) {
       process.exitCode = 1;

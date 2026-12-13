@@ -1,18 +1,3 @@
-// Interstitial HTML builder. Pure: given a destination and presentation inputs it returns
-// a complete, self-contained HTML document string. This is the ONLY user/operator-taggable
-// content that reaches a visitor's browser in this step, so every interpolation is escaped.
-//
-// "Silent Bridge" note: the redirect is client-side (location.replace) precisely so the
-// merchant receives an `origin` referrer from this page. A server-side 3xx would strip it.
-//
-// Two opt-in render modes share the same safety properties:
-//  - "direct" (default, mode omitted): the document embeds the destination URL and navigates
-//    to it after the configured visible delay.
-//  - "token": the document embeds NO destination at all — only an opaque token and the claim
-//    path. The browser POSTs the token to claimPath and follows the destination the claim
-//    endpoint releases; every other outcome falls back to claimPath (the thank-you page), so
-//    the document leaks no reason and cannot be used as an oracle.
-
 type InterstitialBase = {
   readonly delayMs: number;
   readonly hiddenTimeoutSeconds?: number;
@@ -20,13 +5,11 @@ type InterstitialBase = {
   readonly title: string;
 };
 
-/** Direct mode: the destination URL is embedded and navigated to (today's behaviour). */
 export type DirectInterstitialInput = InterstitialBase & {
   readonly mode?: "direct";
   readonly destinationUrl: string;
 };
 
-/** Token mode: no destination anywhere; the destination is released by the claim step. */
 export type TokenInterstitialInput = InterstitialBase & {
   readonly mode: "token";
   readonly token: string;
@@ -36,7 +19,6 @@ export type TokenInterstitialInput = InterstitialBase & {
 
 export type InterstitialInput = DirectInterstitialInput | TokenInterstitialInput;
 
-/** Escape for HTML text and quoted-attribute contexts. */
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -46,12 +28,6 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/**
- * Encode a value as a JavaScript string literal that is also safe inside an inline
- * <script>. JSON.stringify handles quotes, backslashes and control characters; replacing
- * `<`, `>` and `&` with unicode escapes additionally removes any `</script>` (or HTML
- * comment) breakout, because the raw sequence never appears in the emitted source.
- */
 function jsStringLiteral(value: string): string {
   return JSON.stringify(value)
     .replace(/</g, "\\u003c")
@@ -59,7 +35,6 @@ function jsStringLiteral(value: string): string {
     .replace(/&/g, "\\u0026");
 }
 
-/** Shared title/copy defaults so both modes read identically. */
 function resolvePresentation(input: InterstitialBase): {
   readonly title: string;
   readonly copy: string;
@@ -73,9 +48,6 @@ function resolvePresentation(input: InterstitialBase): {
   return { title, copy, delay };
 }
 
-// Pause the visible countdown during a hidden interval. Wall time on return matters
-// because background timers may be throttled or frozen. A late claim can only queue
-// its destination, never navigate from a background tab.
 function visibilityScript(delay: number, timeoutSeconds: number, lifetimeMs?: number): string {
   const timeout = Number.isFinite(timeoutSeconds) ? Math.min(300, Math.max(1, timeoutSeconds)) * 1000 : 30000;
   const lifetime = lifetimeMs !== undefined && Number.isFinite(lifetimeMs) ? Math.max(0, lifetimeMs) : null;
@@ -145,21 +117,6 @@ export function renderInterstitial(input: InterstitialInput): string {
   return renderDirectInterstitial(input);
 }
 
-/**
- * Direct document without a timeout option stays byte-identical. Do not "tidy" whitespace, attribute order or comments:
- * two regression probes pin its byte length and SHA-256.
- *
- * Hard rules honoured here:
- * - destinationUrl and copy are escaped for attribute AND text AND script contexts, so no
- *   stored setting or link URL can inject markup or script.
- * - The redirect is client-side via location.replace, after delayMs.
- * - <meta name="referrer" content="origin"> sends the merchant an origin referrer.
- * - <meta name="robots" content="noindex, nofollow"> keeps the page out of search.
- * - delayMs === 0 redirects immediately with no timer, but the body still renders so the
- *   response is never empty.
- * - No external font, script, image or analytics: the document is fully self-contained.
- * - Accessibility floor: a visible, clickable anchor in case the redirect fails.
- */
 function renderDirectInterstitial(input: DirectInterstitialInput): string {
   const { title, copy, delay } = resolvePresentation(input);
 
@@ -205,26 +162,13 @@ ${input.hiddenTimeoutSeconds === undefined ? "" : '<p id="paused" role="status" 
     var target = ${targetLiteral};
     function go() { ${input.hiddenTimeoutSeconds !== undefined ? "release(target);" : "window.location.replace(target);"} }
 ${redirectScript}
-  } catch (e) { /* redirect failure falls back to the visible link above */ }
+  } catch (e) {}
 })();
 </script>
 </body>
 </html>`;
 }
 
-/**
- * Token mode document. Embeds NO destination of any kind: only the opaque token and the
- * claim path. The same escaping, referrer/noindex metas, self-contained assets and
- * accessibility floor as direct mode apply; there is no href, so the fallback is a
- * <button> that performs the manual claim attempt.
- *
- * Oracle-free contract (D2): the destination is released only by a fresh, successful claim
- * response. Any other outcome — consumed token, malformed JSON, network error — navigates
- * to claimPath, which renders the thank-you document and reveals no reason.
- *
- * One-shot guard: at most two attempts (one automatic after delayMs, one manual via the
- * button). No setInterval, no backoff loop. A second failed attempt disables the button.
- */
 function renderTokenInterstitial(input: TokenInterstitialInput): string {
   const { title, copy, delay } = resolvePresentation(input);
 
@@ -277,8 +221,6 @@ ${timed ? '<p id="paused" role="status" hidden>Automatic redirect paused. Select
 
   ${timed ? "" : "function release(value) { window.location.replace(value); }"}
 
-  // Last resort: go to the claim page (thank-you page), never guess a destination.
-  // Navigation is terminal: a late loser must be a no-op, never overwrite a destination.
   function conclude() {
     if (released) { return; }
     released = true;

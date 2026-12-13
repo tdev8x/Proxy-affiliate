@@ -1,13 +1,3 @@
-// A8b gate — read-only VisitorSession browser at /admin/visitors: parser contract, page static
-// contract, filter-bar invariant, XSS discipline, HashChip discipline, keyset pagination
-// semantics over the mutable lastSeenAt anchor, and DB residue.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a8b_visitors.ts
-//
-// Exactly 16 checks (P0–P15); TOTAL=16 FAILURES=0 is the expected result.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -21,7 +11,6 @@ import type { VisitorsQuery } from "@/lib/admin/visitors-query";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const PAGE = "src/app/(admin)/admin/visitors/page.tsx";
@@ -54,10 +43,8 @@ function stripComments(source: string): string {
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// Module scope so the catch handler can clean up even when a check throws mid-run.
 const ownIds: string[] = [];
 
-/** "a8b" + 61 lowercase hex chars = exactly 64 chars, unique per index. */
 function visitorKeyFor(index: number): string {
   return "a8b" + index.toString(16).padStart(61, "0");
 }
@@ -69,7 +56,6 @@ async function main(): Promise<void> {
   const prisma = getPrisma();
   const redis = getRedis();
 
-  // ------------------------------------------------------------------ static contract (P0–P7)
   const pageSource = stripComments(readSource(PAGE));
   const filterBarSource = stripComments(readSource(FILTER_BAR));
   const tableSource = stripComments(readSource(TABLE));
@@ -125,9 +111,6 @@ async function main(): Promise<void> {
   }
 
   {
-    // HashChip is reserved for anonymised hashes. On this page that is visitorKey ONLY:
-    // exactly one <HashChip> JSX usage, wrapping row.visitorKey; id and recentLinkIds[0] are
-    // real cuids rendered with font-mono instead.
     const hashUsage = (tableSource.match(/<HashChip\b/g) ?? []).length;
     const wrapsVisitorKey = /<HashChip[^>]*value=\{row\.visitorKey\}/.test(tableSource);
     const monoCount = (tableSource.match(/font-mono/g) ?? []).length;
@@ -137,7 +120,6 @@ async function main(): Promise<void> {
     record(ok, "(P7) table: one HashChip on row.visitorKey, id + recentLinkIds[0] via font-mono", `hashUsage=${hashUsage} wrapsVisitorKey=${wrapsVisitorKey} mono=${monoCount} recentFirst=${usesRecentFirst} noHashOnCuid=${noHashOnCuid}`);
   }
 
-  // ------------------------------------------------------------------ parser contract (P8–P10)
   {
     const q = parseVisitorsQuery({});
     const ok = q.days === 7 && q.limit === 50 && q.cursor === null;
@@ -169,8 +151,6 @@ async function main(): Promise<void> {
     record(ok, "(P10) whitelist + clamp: days=14->7, limit 9999->100/0->1, 257cursor->null", `days=${d14.days} limit9999=${l9999.limit} limit0=${l0.limit} cursor257=${c257.cursor}`);
   }
 
-  // ------------------------------------------------------------------ DB-backed (P11–P15)
-  // Snapshot everything before inserting a single probe row.
   const baselineVisitor = await prisma.visitorSession.count();
   const baselineClick = await prisma.clickLog.count();
   const baselineAudit = await prisma.adminAuditLog.count();
@@ -180,7 +160,6 @@ async function main(): Promise<void> {
   const now = Date.now();
 
   try {
-    // Keyset rows in DESC order: rowA (now-2h) > rowB (now-3h) > rowC (now-4h) > rowD (now-5h).
     const rowA = await prisma.visitorSession.create({
       data: {
         visitorKey: visitorKeyFor(0),
@@ -219,7 +198,6 @@ async function main(): Promise<void> {
     });
     ownIds.push(rowA.id, rowB.id, rowC.id, rowD.id);
 
-    // Out-of-range row: 40d old, must fall outside every days=30 range.
     const rowOld = await prisma.visitorSession.create({
       data: {
         visitorKey: visitorKeyFor(4),
@@ -231,8 +209,6 @@ async function main(): Promise<void> {
     });
     ownIds.push(rowOld.id);
 
-    // Tie-break rows: identical lastSeenAt (out of range so they never disturb the range
-    // checks) with explicit ids so id DESC puts TIE_B before TIE_A deterministically.
     const tieAt = new Date(now - 45 * DAY_MS);
     const tieA = await prisma.visitorSession.create({
       data: {
@@ -287,7 +263,6 @@ async function main(): Promise<void> {
       };
     }
 
-    // ------------------------------------------------------------------ P11: keyset next
     {
       const limit = 2;
       const page1Fetched = await prisma.visitorSession.findMany({
@@ -326,7 +301,6 @@ async function main(): Promise<void> {
       record(ok, "(P11) keyset next: page1=[A,B], anchor=B, page2=[C,D], overflow=false", `page1=[${page1Ids.join(",")}] anchor=${anchor?.id ?? "none"} page2=[${page2RowsIds.join(",")}] overflow2=${page2Overflow}`);
     }
 
-    // ------------------------------------------------------------------ P12: keyset prev
     {
       const limit = 2;
       const fetchedAsc = await prisma.visitorSession.findMany({
@@ -350,7 +324,6 @@ async function main(): Promise<void> {
       record(ok, "(P12) keyset prev: asc fetch=[B,A], reversed display is DESC [A,B]", `fetched=[${fetchedIds.join(",")}] displayed=[${displayedIds.join(",")}]`);
     }
 
-    // ------------------------------------------------------------------ P13: days range
     {
       const rangeRows = await prisma.visitorSession.findMany({
         where: { lastSeenAt: { gte: daysStart } },
@@ -358,7 +331,6 @@ async function main(): Promise<void> {
       });
       const ids = new Set(rangeRows.map((r) => r.id));
       const rangeCount = await prisma.visitorSession.count({ where: { lastSeenAt: { gte: daysStart } } });
-      // Seeded in-range rows are exactly A,B,C,D; rowOld and the tie rows sit at 40d/45d.
       const seededInRange = 4;
       const oldExcluded = !ids.has(rowOld.id) && !ids.has(tieA.id) && !ids.has(tieB.id);
       const ok =
@@ -371,7 +343,6 @@ async function main(): Promise<void> {
       record(ok, "(P13) days range: gte now-30d excludes 40d row, count = in-range row count", `count=${rangeCount} expected=${seededInRange + baselineVisitor} oldExcluded=${oldExcluded}`);
     }
 
-    // ------------------------------------------------------------------ P14: tie-break
     {
       const both = await prisma.visitorSession.findMany({
         where: { id: { in: [TIE_A_ID, TIE_B_ID] } },
@@ -395,14 +366,10 @@ async function main(): Promise<void> {
       record(firstIsB && returnsA, "(P14) tie-break: id DESC puts …b first, lt tuple anchored at …b returns …a", `first=${both[0]?.id ?? "none"} afterB=[${afterB.map((r) => r.id).join(",")}]`);
     }
   } finally {
-    // ------------------------------------------------------------------ P15: residue
-    // Recorded even if a prior check threw: this runs in the finally, then the throw (if any)
-    // propagates to the catch handler.
     let p15Ok = false;
     let p15Measured = "error";
     try {
       await prisma.visitorSession.deleteMany({ where: { id: { in: ownIds } } });
-      // Safety net: remove anything this probe's visitorKey prefix could have left behind.
       await prisma.visitorSession.deleteMany({ where: { visitorKey: { startsWith: "a8b" } } });
       const finalVisitor = await prisma.visitorSession.count();
       const finalClick = await prisma.clickLog.count();
@@ -437,8 +404,6 @@ main().catch(async (error: unknown) => {
   console.log(`TOTAL=${total} FAILURES=${failures}`);
   process.exitCode = 1;
   try {
-    // Best-effort residue cleanup on any failure path: delete ONLY the ids this probe
-    // inserted plus a visitorKey-prefix safety net.
     if (ownIds.length > 0) {
       await getPrisma().visitorSession.deleteMany({ where: { id: { in: ownIds } } });
     }
@@ -446,6 +411,5 @@ main().catch(async (error: unknown) => {
     await disconnectPrisma();
     await disconnectRedis();
   } catch {
-    // best effort
   }
 });

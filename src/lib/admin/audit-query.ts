@@ -1,19 +1,5 @@
 import { z } from "zod";
 
-/**
- * Pure parser for the /admin/audit query string.
- *
- * One zod schema per field, each parsed with safeParse and a hard-coded fallback: bad input
- * never throws to the UI, it just falls back to a default. This module is imported by the
- * RSC page (server) and by the static probe (plain node via tsx), so it must stay free of
- * server-only / DB / next-headers imports.
- *
- * Index rationale:
- * - days is restricted to 1 / 7 / 30: a [createdAt] range filter is always present, so the
- *   entityType / action / entityId / actor filters only ever ride on the range.
- * - entityType + entityId together hit the [entityType, entityId] index; applied alone they
- *   scan, which the page only permits when paired with the range (days always has a value).
- */
 
 export const AUDIT_ENTITY_TYPES = ["Campaign", "AffiliateLink", "PlatformProfile"] as const;
 
@@ -48,7 +34,6 @@ export type AuditQuery = {
 
 type RawParams = Record<string, string | string[] | undefined>;
 
-/** Next serialises repeated params as arrays; a single value is the common case. */
 function firstValue(value: string | string[] | undefined): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   return raw === undefined || raw === "" ? undefined : raw;

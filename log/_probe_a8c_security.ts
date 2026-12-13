@@ -1,14 +1,3 @@
-// A8c gate — /admin/security: live gauge over the per-IP rate-limit counter families
-// (rl:ip:min:* / rl:ip:day:*), masking fail-safe, opaque HMAC token, and the two bounded write
-// operations (unblock one IP, flush IP counters). Static contract + Redis-backed behaviour +
-// snapshot/restore residue (D61/D57).
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a8c_security.ts
-//
-// Exactly 16 checks (P0–P15); TOTAL=16 FAILURES=0 is the expected result.
-
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +22,6 @@ import { disconnectRedis, getRedis } from "@/lib/db/redis";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const SVC = "src/lib/admin/security.ts";
@@ -93,7 +81,6 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 }
 
-// Module scope so the catch handler can clean up even when a check throws mid-run.
 let probeKeys: string[] = [];
 const sentinelKeys: string[] = [];
 
@@ -130,7 +117,6 @@ async function scanIpKeys(redis: ReturnType<typeof getRedis>): Promise<string[]>
   return keys;
 }
 
-/** Delete every probe-created IP key by EXACT name (never a wildcard), then forget them. */
 async function deleteTracked(redis: ReturnType<typeof getRedis>): Promise<void> {
   if (probeKeys.length > 0) {
     await redis.unlink(...probeKeys);
@@ -158,7 +144,6 @@ async function main(): Promise<void> {
   const redis = getRedis();
   await waitForRedisReady(redis);
 
-  // ------------------------------------------------------------------ static sources
   const svcRaw = tryRead(SVC);
   const actionsRaw = tryRead(ACTIONS);
   const pageRaw = tryRead(PAGE);
@@ -173,7 +158,6 @@ async function main(): Promise<void> {
   const table = stripComments(tableRaw ?? "");
   const flush = stripComments(flushRaw ?? "");
 
-  // ------------------------------------------------------------------ P0: scope + registration
   {
     const files = [
       svcRaw,
@@ -195,7 +179,6 @@ async function main(): Promise<void> {
     const idxD59 = gatesSrc.indexOf(d59Lit);
     const present = idxA8c >= 0;
     const ordered = idxA8b >= 0 && idxA8c >= 0 && idxD59 >= 0 && idxA8b < idxA8c && idxA8c < idxD59;
-    // Adjacency: nothing but a comma/whitespace between the a8b literal and the a8c literal.
     const adjacencyClean =
       idxA8b >= 0 && idxA8c > idxA8b && !gatesSrc.slice(idxA8b + a8bLit.length, idxA8c).includes('"');
 
@@ -210,7 +193,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P1: SCAN discipline
   {
     const hasScan = svc.includes(".scan(");
     const hasCount = svc.includes('"COUNT"');
@@ -225,7 +207,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P2: UNLINK only
   {
     const hasUnlink = svc.includes(".unlink(");
     const noDel = !svc.includes(".del(") && !actions.includes(".del(");
@@ -238,7 +219,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P3: family isolation
   {
     const forbidden = [
       "REDIS_KEY_PREFIX_REJECT_COUNTER",
@@ -260,7 +240,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P4: maskIpPart pure cases
   {
     const c1 = maskIpPart("v4:203.0.113.7");
     const c2 = maskIpPart("v6:2001:db8:0:0");
@@ -280,7 +259,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P5: token derivation
   {
     const key = "rl:ip:min:v4:203.0.113.10";
     const t1 = deriveKeyToken(key);
@@ -301,7 +279,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P6: action gate
   {
     const hasUseServer = actionsRaw !== null && actionsRaw.includes('"use server"');
     const gateCount = (actions.match(/const actor = await resolveActor\(await assertAdmin\("admin\.write"\)\);/g) ?? [])
@@ -321,7 +298,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P7: client boundary + page
   {
     const tableClient = (tableRaw ?? "").includes('"use client"');
     const flushClient = (flushRaw ?? "").includes('"use client"');
@@ -356,7 +332,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P8: settings-free service
   {
     const ok = !svc.includes("getSettings") && !svc.includes("getDashboardData");
     record(
@@ -366,7 +341,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ DB/Redis-backed section
   const baselineClick = await prisma.clickLog.count();
   const baselineVisitor = await prisma.visitorSession.count();
   const baselineDailyStat = await prisma.dailyStat.count();
@@ -382,11 +356,9 @@ async function main(): Promise<void> {
   }
   const baselineDbsize = await redis.dbsize();
 
-  // MANDATORY snapshot before any write (D61/D57).
   snapshot = await snapshotIpKeys(redis);
 
   try {
-    // ------------------------------------------------------------------ P9: gauge read
     await seed(redis, KEY_MIN_10, "4", 60);
     await seed(redis, KEY_DAY_10, "60", 86_400);
     await seed(redis, KEY_MIN_11, "11", 60);
@@ -420,7 +392,6 @@ async function main(): Promise<void> {
       `rows=${gauge.rows.length} c=${gauge.rows.map((r) => r.count).join(",")} degraded=${gauge.degraded}`,
     );
 
-    // ------------------------------------------------------------------ P10: boundary
     const dayRow = gauge.rows.find((r) => r.window === "day" && r.count === 60);
     const minRow = gauge.rows.find((r) => r.window === "min" && r.count === 11);
     const ok10 = dayRow?.overLimit === false && minRow?.overLimit === true;
@@ -430,10 +401,8 @@ async function main(): Promise<void> {
       `day60=${dayRow?.overLimit} min11=${minRow?.overLimit}`,
     );
 
-    // Clear P9 keys before the cap test so exactly the P11 set exists.
     await deleteTracked(redis);
 
-    // ------------------------------------------------------------------ P11: cap
     const pipe = redis.pipeline();
     const capKeys: string[] = [];
     for (let i = 10; i <= 210; i += 1) {
@@ -453,7 +422,6 @@ async function main(): Promise<void> {
     );
     await deleteTracked(redis);
 
-    // ------------------------------------------------------------------ P12: unblock happy path
     await seed(redis, KEY_MIN_220, "7", 60);
     await seed(redis, KEY_MIN_221, "3", 60);
     const token220 = deriveKeyToken(KEY_MIN_220);
@@ -477,9 +445,6 @@ async function main(): Promise<void> {
       beforeUnblock === "3" &&
       siblingStill === "3" &&
       audits.length === 1 &&
-      // AdminAuditLog.entityId is @db.VarChar(32); the 64-hex token is stored as a 32-char
-      // prefix (opaque, still HMAC output). This is the one declared deviation from the
-      // literal "entityId=token".
       audit?.entityId === token220.slice(0, 32) &&
       before?.masked === "203.0.xxx.xxx" &&
       !auditBlob.includes("203.0.113");
@@ -489,7 +454,6 @@ async function main(): Promise<void> {
       `ok=${unblock.ok} gone=${afterTarget === null} sibling=${siblingStill} audits=${audits.length} masked=${String(before?.masked)} noIp=${!auditBlob.includes("203.0.113")}`,
     );
 
-    // ------------------------------------------------------------------ P13: unblock rejects
     const dbsizeBefore13 = await redis.dbsize();
     const rz1 = await unblockByToken(PROBE_ACTOR, "zzz");
     const rz2 = await unblockByToken(PROBE_ACTOR, "0".repeat(63));
@@ -510,10 +474,8 @@ async function main(): Promise<void> {
       "(P13) rejects: zzz/63hex -> INVALID_TOKEN, unknown 64hex -> NOT_FOUND, no key deleted",
       `r1=${rz1.ok ? "ok" : rz1.reason} r2=${rz2.ok ? "ok" : rz2.reason} r3=${rz3.ok ? "ok" : rz3.reason} dbsizeSame=${dbsizeBefore13 === dbsizeAfter13} sibling=${siblingAfterRejects}`,
     );
-    // Clear P12 sibling before flush isolation.
     await deleteTracked(redis);
 
-    // ------------------------------------------------------------------ P14: flush isolation
     await seed(redis, KEY_MIN_230, "2", 60);
     await seed(redis, KEY_DAY_230, "20", 86_400);
     await redis.set(SENT_LOGIN, "7", "EX", 600);
@@ -563,7 +525,6 @@ async function main(): Promise<void> {
       `ok=${flushResult.ok} deleted=${flushResult.ok ? flushResult.deleted : "n/a"} ipLeft=${probeIpAfter.length} sentinels=${sentinelsOk} cfgverSame=${cfgverBefore === cfgverAfter} flushAudits=${flushAudits.length}`,
     );
   } finally {
-    // ------------------------------------------------------------------ P15: residue
     let p15Ok = false;
     let p15Measured = "error";
     try {
@@ -571,7 +532,6 @@ async function main(): Promise<void> {
       if (sentinelKeys.length > 0) {
         await redis.unlink(...sentinelKeys);
       }
-      // Restore any pre-existing IP key that changed or vanished.
       for (const [key, entry] of snapshot) {
         if (entry.value === null) continue;
         await redis.set(key, entry.value);
@@ -652,6 +612,5 @@ main().catch(async (error: unknown) => {
     await disconnectPrisma();
     await disconnectRedis();
   } catch {
-    // best effort
   }
 });

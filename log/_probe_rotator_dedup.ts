@@ -1,4 +1,3 @@
-// Exercise the real serve path with one returning visitor and two links.
 import { randomUUID } from "node:crypto";
 
 import { COOKIE_VISITOR_ID } from "@/lib/config/constants";

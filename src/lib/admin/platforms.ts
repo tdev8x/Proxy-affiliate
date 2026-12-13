@@ -12,7 +12,7 @@ export type PlatformProfileView = {
   readonly provider: PlatformProvider;
   readonly isEnabled: boolean;
   readonly trafficWeight: number;
-  readonly updatedAt: string; // ISO, crosses the RSC boundary as a primitive
+  readonly updatedAt: string;
 };
 
 export type PlatformWriteResult =
@@ -35,7 +35,6 @@ function providerIndex(provider: PlatformProvider): number {
   return PLATFORM_PROVIDER_ORDER.indexOf(provider);
 }
 
-/** Explicit select — only the four fields the platform UI renders cross to RSC. */
 export async function listPlatformProfiles(): Promise<readonly PlatformProfileView[]> {
   const rows = await getPrisma().platformProfile.findMany({
     select: {
@@ -145,5 +144,3 @@ export async function setPlatformWeight(
 
   return { ok: true };
 }
-
-// No cache invalidation: PlatformProfile is not read through the settings cache.

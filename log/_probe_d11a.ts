@@ -1,12 +1,3 @@
-// Probe #11-A — anonymous visitor identity for /r/[slug].
-//
-// Run:  node --conditions=react-server --import tsx log/_probe_d11a.ts
-//
-// Prints PASS/FAIL per case (a)–(h) with measured values and exits non-zero on any FAIL.
-// The raw cookie value is NEVER printed: only lengths, booleans and derived-key shapes are
-// shown. Case (h) re-executes this same file in a CHILD process ("h") so it can point
-// REDIS_URL at a closed port before any client is cached — the env module caches on first
-// getEnv() call, so this isolation is required.
 import { spawnSync } from "node:child_process";
 
 import { GET } from "@/app/r/[slug]/route";
@@ -32,20 +23,13 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const CLOSED_REDIS_URL = "redis://127.0.0.1:6399";
 const PHASE = process.argv[2] ?? "main";
 
-// Snapshot taken only in the PARENT process. The child (PHASE === "h") points its Redis
-// client at a dead port and must never touch Redis here; the parent's restore covers both
-// because both processes share the same Redis.
 let redisBefore: RedisSnapshot | null = null;
 
-// Dedicated probe campaign, never "demo": cases (g) and (h) both serve real 200s and write
-// ClickLog rows against this campaign, so their residue is separable and removable by slug.
-// The child "h" phase reuses the parent's campaign (created before the child is spawned).
 const SLUG = "probe-d11a";
 
 const TOTAL_MAX_AGE = "Max-Age=34560000";
@@ -63,13 +47,11 @@ function record(ok: boolean, label: string, measured: string): void {
   }
 }
 
-/** Pulls the raw value out of a Set-Cookie string using the shared cookie name (no literal). */
 function cookieValueFrom(setCookie: string): string | null {
   const match = new RegExp(`(?:^|;\\s*)${COOKIE_VISITOR_ID}=([^;]+)`).exec(setCookie);
   return match === null ? null : (match[1] ?? null);
 }
 
-/** A 200-shaped browser request through the request-context gate. */
 function browserHeaders(): Headers {
   return new Headers({
     "user-agent":
@@ -86,7 +68,6 @@ function callRoute(headers: Headers, slug: string): Promise<Response> {
   });
 }
 
-/** Deliberately invalid header text: always contains "#" so it can never be base64url. */
 function garbageCookie(i: number): string {
   let body = `${i}#`;
   const extra = (i * 37) % 50;
@@ -96,11 +77,7 @@ function garbageCookie(i: number): string {
   return i % 2 === 0 ? `${COOKIE_VISITOR_ID}=${body}` : body;
 }
 
-// ---------------------------------------------------------------------------------------
-// Pure unit cases (a)–(f). No database, no Redis.
-// ---------------------------------------------------------------------------------------
 function runUnits(): void {
-  // (a) absent cookie mints a 43-char base64url value and emits Set-Cookie.
   {
     const resolved = resolveVisitor(null, false);
     const raw = resolved.setCookie === null ? null : cookieValueFrom(resolved.setCookie);
@@ -115,7 +92,6 @@ function runUnits(): void {
     );
   }
 
-  // (b) a well-formed existing cookie is reused and emits NO Set-Cookie.
   {
     const raw = mintVisitorValue();
     const resolved = resolveVisitor(`${COOKIE_VISITOR_ID}=${raw}`, false);
@@ -127,7 +103,6 @@ function runUnits(): void {
     );
   }
 
-  // (c) 100 random garbage values: never throw, never reuse a key.
   {
     let threw = 0;
     let minted = 0;
@@ -150,7 +125,6 @@ function runUnits(): void {
     );
   }
 
-  // (d) duplicate cookie and a 10 KB header both resolve deterministically.
   {
     const dup = `${COOKIE_VISITOR_ID}=a; ${COOKIE_VISITOR_ID}=b`;
     const dupFirstWins = parseVisitorCookie(dup) === "a" && parseVisitorCookie(dup) === "a";
@@ -180,7 +154,6 @@ function runUnits(): void {
     );
   }
 
-  // (e) same raw -> same key across two calls; different raw -> different key.
   {
     const raw = mintVisitorValue();
     const a = resolveVisitor(`${COOKIE_VISITOR_ID}=${raw}`, false).visitorKey;
@@ -196,7 +169,6 @@ function runUnits(): void {
     );
   }
 
-  // (f) Set-Cookie flags; Secure only when isProduction was true.
   {
     const raw = mintVisitorValue();
     const dev = serializeVisitorCookie(raw, false);
@@ -214,10 +186,6 @@ function runUnits(): void {
   }
 }
 
-// ---------------------------------------------------------------------------------------
-// (g) two gated calls with the same cookie -> exactly one VisitorSession row.
-// Runs against the real Redis + Postgres.
-// ---------------------------------------------------------------------------------------
 async function runG(visitorKeys: string[]): Promise<void> {
   const prisma = getPrisma();
   const raw = mintVisitorValue();
@@ -239,7 +207,6 @@ async function runG(visitorKeys: string[]): Promise<void> {
   const after = await prisma.visitorSession.count({ where: { visitorKey: key } });
   const clicksAfter = await prisma.clickLog.count();
 
-  // A response produced BEFORE the gate must carry NO Set-Cookie.
   const malformed = await callRoute(browserHeaders(), "BAD_SLUG!");
   const gateRejected = await callRoute(new Headers(), SLUG);
 
@@ -248,9 +215,6 @@ async function runG(visitorKeys: string[]): Promise<void> {
   const malformedNoCookie = malformed.status === 503 && malformed.headers.get("set-cookie") === null;
   const gateNoCookie = gateRejected.status === 503 && gateRejected.headers.get("set-cookie") === null;
   const lastSeenOk = row !== null && row.lastSeenAt.getTime() >= row.firstSeenAt.getTime();
-  // #11-B: both calls served, so click accounting ran twice on the serve path. The dedup
-  // ring excluded the first chosen link from the second call's pool, so the two entries are
-  // distinct and the newest is first.
   const clickCountOk = row !== null && row.clickCount === 2;
   const ringOk = row !== null && row.recentLinkIds.length === 2;
   const clickLogOk = clicksAfter === clicksBefore + 2;
@@ -302,11 +266,7 @@ function spawnHChild(): void {
   }
 }
 
-// ---------------------------------------------------------------------------------------
-// (h) CHILD phase: Redis on a closed port, Postgres reachable -> 200 + Set-Cookie.
-// ---------------------------------------------------------------------------------------
 async function runH(): Promise<boolean> {
-  // Must precede any getEnv()/getRedis() call so the cached client points at the closed port.
   process.env.REDIS_URL = CLOSED_REDIS_URL;
 
   const prisma = getPrisma();
@@ -324,7 +284,6 @@ async function runH(): Promise<boolean> {
       const key = deriveVisitorKey(raw);
       const row = await prisma.visitorSession.findUnique({ where: { visitorKey: key } });
       rowInfo = `rowWritten=${row !== null}`;
-      // Clean up this child's own row so the net DB effect of the whole probe stays 0 -> 1 (g).
       const removed = await prisma.visitorSession.deleteMany({ where: { visitorKey: key } });
       rowInfo += ` cleanedUp=${removed.count}`;
     }
@@ -372,10 +331,6 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    // Restore in the OUTERMOST layer: spawnHChild() runs synchronously inside the inner try,
-    // so by now the child has finished. Restoring here (not in the inner finally) means the
-    // child's real route write to rl:rej is swept up too, because both processes share Redis.
-    // The child phase (PHASE === "h") must NOT restore: its client targets a dead port.
     if (PHASE === "h") {
       await disconnectRedis();
       await disconnectPrisma();

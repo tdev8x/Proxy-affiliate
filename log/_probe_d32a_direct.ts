@@ -1,23 +1,12 @@
-// D3.2a — kill-switch proof, DIRECT phase (INTERSTITIAL_RENDER_MODE unset).
-//
-// The env layer memoises on the first getEnv() call, so "unset" and "token" cannot be
-// exercised in one process honestly. This file runs the unset phase; its sibling
-// _probe_d32a_token.ts runs the token phase in a fresh process.
-//
-// Run: npx tsx --conditions=react-server log/_probe_d32a_direct.ts
 try {
   process.loadEnvFile();
 } catch {
-  /* env already present */
 }
-// The kill switch must be genuinely absent, not merely "not token".
 delete process.env.INTERSTITIAL_RENDER_MODE;
 
 import { disconnectPrisma } from "@/lib/db/prisma";
 import { cleanupProbeCampaign, ensureProbeCampaign, restoreRedisKeys, snapshotRedisKeys, visitorKeyFromSetCookie } from "./_probe_support";
 
-// Dedicated probe campaign, never "demo": the direct-mode serve writes one ClickLog + one
-// VisitorSession against this campaign, so its residue is separable and removable by slug.
 const SLUG = "probe-d32a-direct";
 
 let total = 0;
@@ -56,17 +45,13 @@ async function main(): Promise<void> {
     });
   }
 
-  // Snapshot after the ready-wait and before any route call / Redis write.
   const redisBefore = await snapshotRedisKeys();
 
-  // 1 — the unset switch resolves to the frozen default.
   const mode = getEnv().INTERSTITIAL_RENDER_MODE;
   check("1 unset INTERSTITIAL_RENDER_MODE resolves to \"direct\"", mode === "direct", `mode=${mode}`);
 
   const campaign = await ensureProbeCampaign(SLUG);
   try {
-    // 2 — the route serves today's byte-frozen document: the merchant URL is present and the
-    // claim path never appears.
     const response = await GET(browserRequest("198.51.100.231"), {
       params: Promise.resolve({ slug: SLUG }),
     });

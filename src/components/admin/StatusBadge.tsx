@@ -45,7 +45,6 @@ export interface StatusBadgeProps {
   readonly rejectReason: RejectReason;
 }
 
-/** Maps the three ClickLog status axes to Badge variants and Vietnamese labels. */
 export function StatusBadge({ isValid, stage, rejectReason }: StatusBadgeProps) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">

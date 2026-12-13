@@ -8,12 +8,6 @@ import { getEnv } from "../src/lib/config/env";
 import { disconnectPrisma, getPrisma } from "../src/lib/db/prisma";
 import { disconnectRedis } from "../src/lib/db/redis";
 
-/**
- * ClickLog retention CLI (D50). Mirrors prisma/reset-password.ts: dev-only guard, explicit
- * .env load, singleton clients, disconnect in finally. DRY-RUN is the default; only the
- * literal "--apply" flag deletes. Reads CLICK_LOG_RETENTION_DAYS through getEnv() (never
- * process.env directly) so the value is validated exactly like the app reads it.
- */
 
 function assertNotProduction(): void {
   if (process.env.NODE_ENV === "production") {
@@ -29,7 +23,6 @@ async function main(): Promise<void> {
   try {
     process.loadEnvFile();
   } catch {
-    // No .env file (configuration supplied entirely via the environment); nothing to load.
   }
 
   const retentionDays = getEnv().CLICK_LOG_RETENTION_DAYS;

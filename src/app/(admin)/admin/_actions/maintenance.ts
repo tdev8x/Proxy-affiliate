@@ -10,15 +10,6 @@ import {
   type SettingsSyncResult,
 } from "@/lib/analytics/maintenance";
 
-/**
- * Server Actions for /admin/settings (A6). Each one calls assertAdmin("admin.write") as its
- * FIRST statement, unwrapped — ".write" already implies OWNER, and the same shape is used by
- * _actions/auth-ping.ts. Nothing else lives here: no env reads, no Prisma/Redis clients, no UI
- * imports. This file is an auth wrapper over lib/analytics/maintenance.ts and nothing else.
- *
- * The caught error is never echoed to the client; only a constant Vietnamese string is
- * returned, so a failure cannot leak a connection string or an internal stack.
- */
 
 export async function previewMaintenanceAction(): Promise<
   { ok: true; preview: MaintenancePreview } | { ok: false; error: string }

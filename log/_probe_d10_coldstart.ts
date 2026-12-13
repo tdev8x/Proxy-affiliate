@@ -1,8 +1,3 @@
-// Cold-start proof (in-process, fresh process): call the REAL route before Redis has
-// reached "ready". The first Redis command is rejected as a cold start (not an outage),
-// the request is still served 200 and not throttled, and afterwards the health route shows
-// coldStartSkips > 0 with redisFailures == 0.
-// Run: node --conditions=react-server --import tsx log/_probe_d10_coldstart.ts
 import { GET as routeGET } from "@/app/r/[slug]/route";
 import { GET as healthGET } from "@/app/api/health/route";
 import { disconnectPrisma } from "@/lib/db/prisma";
@@ -17,11 +12,8 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  /* env already present */
 }
 
-// Dedicated probe campaign, never "demo": keeps the measured ClickLog/VisitorSession delta
-// attributable to this probe and lets it be torn down exactly.
 const SLUG = "probe-d10-coldstart";
 
 type Ctx = { params: Promise<{ slug: string }> };
@@ -39,7 +31,6 @@ function browserReq(path: string): Request {
 }
 
 async function run(): Promise<string[]> {
-  // Fire the route in the same process WITHOUT waiting for Redis to connect.
   const res = await routeGET(browserReq("/r/" + SLUG), ctx(SLUG));
   const body = await res.text();
   console.log("cold-start route status:", res.status);

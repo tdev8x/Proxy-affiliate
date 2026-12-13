@@ -19,10 +19,7 @@ function constructClient(): Redis {
     retryStrategy: () => 2000,
   });
 
-  // A cache outage must stay silent on the request path and must never throw.
-  // Nothing here may include the connection URL or credentials.
   client.on("error", () => {
-    // Swallowed by design: the resolver falls back to Postgres/defaults.
   });
 
   if (env.NODE_ENV !== "production") {
@@ -64,6 +61,5 @@ export async function disconnectRedis(): Promise<void> {
   try {
     instance.disconnect();
   } catch {
-    // Already closed or unreachable; nothing further to release.
   }
 }

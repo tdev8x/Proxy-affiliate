@@ -7,10 +7,6 @@ export interface HashChipProps {
   readonly className?: string;
 }
 
-/**
- * Renders value.slice(0, 8) in a monospace chip. Never render more than 8 characters:
- * only ipHash / userAgentHash / short ids reach here, and the full value is private.
- */
 export function HashChip({ value, className }: HashChipProps) {
   return (
     <span

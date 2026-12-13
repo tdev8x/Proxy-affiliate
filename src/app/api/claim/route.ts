@@ -26,30 +26,11 @@ import {
   parseVisitorCookie,
 } from "@/lib/visitor/identity";
 
-/**
- * The public claim surface for Silent Bridge v2 (part 2 of 3).
- *
- * GET serves the terminal thank-you document (never a redirect, never a cookie, never a
- * destination URL). POST redeems exactly one one-time HMAC link token for its destination
- * URL and writes the two missing funnel stages (LANDING_VIEW, REDIRECT) to ClickLog.
- *
- * The POST response is deliberately a two-outcome oracle-free design: every non-ok path —
- * malformed body, junk token, gate rejection, missing cookie, invalid/consumed/degraded
- * token, unservable link, storage outage — returns the SAME 200 JSON body. A caller cannot
- * tell "wrong signature" from "already claimed" from "Redis down", so the endpoint never
- * reveals token validity.
- */
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const claimBodySchema = z.object({ token: z.string().min(1).max(2048) });
 
-/**
- * Applied on the Response object itself; next.config.ts is untouched (its interstitial
- * headers cover /r/:slug* only). Same policy as the interstitial: the document is fully
- * self-contained, so default-src 'none' with 'unsafe-inline' for style/script is the
- * tightest policy that still renders.
- */
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -79,16 +60,10 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-/**
- * The one uniform non-ok response. Status code and body are identical for every failure,
- * and the body never contains a destination URL. thankYouUrl is the static terminal path
- * the client navigates to.
- */
 function unavailableResponse(): Response {
   return jsonResponse({ status: "unavailable", thankYouUrl: CLAIM_THANKYOU_PATH });
 }
 
-/** Built-in thank-you document used when thankyou_html is empty. No external asset. */
 function renderDefaultThankYou(): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -112,7 +87,6 @@ type ClaimOverrides = Pick<RecordClaimEventInput, "stage" | "isValid" | "rejectR
     >
   >;
 
-/** Builds one claim-stage row: request privacy context plus the caller's claim fields. */
 function claimRow(
   gate: { readonly ip: string; readonly userAgent: string; readonly country: string },
   overrides: ClaimOverrides,
@@ -130,16 +104,6 @@ function claimRow(
   };
 }
 
-/**
- * Writes a claim-stage reject row only while this IP is within its per-minute diagnostic
- * budget. Returns nothing: the caller's response is unaffected either way, so suppression
- * is invisible to the client and cannot become a "was my token good?" oracle.
- *
- * Degradation is deliberate and safe: on Redis failure the decision is degraded/allowed
- * (same contract as every other limiter here), so the row is still written. An attacker
- * cannot exploit that window because verifyLinkToken() needs the same Redis instance: when
- * Redis is down it returns "degraded" and the route returns before reaching any reject row.
- */
 async function recordRejectEvent(
   gate: { readonly ipKeyPart: string } & Parameters<typeof claimRow>[0],
   overrides: ClaimOverrides,
@@ -152,8 +116,6 @@ async function recordRejectEvent(
     return;
   }
 
-  // D41: second, global ceiling. Consumed only when the per-IP gate allowed, so this counter
-  // measures actual row attempts across every key part. Denial here writes nothing.
   const globalDecision = await consumeClaimRejectRateLimit(
     CLAIM_REJECT_GLOBAL_KEY_PART,
     CLAIM_REJECT_LOG_LIMIT_GLOBAL_PER_MIN,
@@ -218,7 +180,6 @@ async function serveDestination(
     return unavailableResponse();
   }
 
-  // Recheck the current destination on both first claim and replay. Never re-draw a link.
   const mode = await getSetting("geo_routing_mode");
   if (!geoPool([link], mode, gate.country).length) {
     await recordRejectEvent(gate, {
@@ -248,7 +209,6 @@ async function serveDestination(
   };
 
   if (!isReplay) {
-    // Write the marker before rows so a row-write failure still lets a retry collect the destination.
     try {
       await getRedis().set(
         `${REDIS_KEY_PREFIX_CLAIM_OK}${verified.jti}`,
@@ -257,7 +217,6 @@ async function serveDestination(
         CLAIM_REPLAY_WINDOW_S,
       );
     } catch {
-      // A successful claim must not fail because its replay marker could not be stored.
     }
 
     await recordClaimEvent(
@@ -284,45 +243,22 @@ async function serveDestination(
   });
 }
 
-/**
- * GET — the terminal thank-you document.
- *
- * Trust boundary (deliberate, mirrors safe_mode_html in /r/[slug]): thankyou_html is a
- * single-owner operator setting served VERBATIM as the complete HTML document. There is no
- * settings write path in the repo yet (src/lib/settings/write.ts does not exist), so the
- * value can only arrive through a trusted operator channel. It is NOT sanitized here on
- * purpose — A6/A8 must revisit this the moment a write path lands, because an untrusted
- * write would make this an XSS sink.
- */
 export async function GET(): Promise<Response> {
   try {
     let configured = "";
     try {
       configured = await getSetting("thankyou_html");
     } catch {
-      // Any settings failure degrades to the built-in document; the page must always render.
       configured = "";
     }
 
     const html = configured.trim().length > 0 ? configured : renderDefaultThankYou();
     return htmlResponse(html);
   } catch {
-    // Defensive only: the body above cannot throw in practice.
     return htmlResponse(renderDefaultThankYou());
   }
 }
 
-/**
- * POST — redeem one one-time link token.
- *
- * request.json() + zod shape → isTokenShaped (zero-cost junk rejection) → request gate →
- * visitor cookie binding → verifyLinkToken (the ONLY consumption point: its atomic Redis
- * GETDEL happens inside). Nothing here re-implements or pre-reads the token key.
- *
- * The IP rate limiter is NOT consulted: the claim is the second leg of a visitor request
- * that the interstitial route already throttled, so a second budget here would double-count
- * one click.
- */
 export async function POST(request: Request): Promise<Response> {
   try {
     let token: string;
@@ -333,7 +269,6 @@ export async function POST(request: Request): Promise<Response> {
       }
       token = parsed.data.token;
     } catch {
-      // Malformed / empty JSON body: no crypto, no I/O, no row.
       return unavailableResponse();
     }
 
@@ -346,9 +281,6 @@ export async function POST(request: Request): Promise<Response> {
       return unavailableResponse();
     }
 
-    // A claim never mints an identity: only an existing, well-formed aff_vid cookie is
-    // accepted, so this endpoint can never emit a Set-Cookie. resolveVisitor is
-    // deliberately NOT called.
     const rawVisitor = parseVisitorCookie(request.headers.get("cookie"));
     if (rawVisitor === null || !isWellFormedVisitorValue(rawVisitor)) {
       return unavailableResponse();
@@ -358,19 +290,11 @@ export async function POST(request: Request): Promise<Response> {
     const verified = await verifyLinkToken(token, visitorKey);
 
     if (verified.status === "degraded") {
-      // Single use cannot be proven and nothing was consumed. No row: the token may still
-      // be claimed once Redis recovers, and inventing an outcome here would corrupt the
-      // funnel.
       return unavailableResponse();
     }
 
     if (verified.status === "replay") {
-      // D43: the visitor's first attempt did succeed; only the response was lost. Re-serve
-      // the identical success body WITHOUT writing rows again — LANDING_VIEW and REDIRECT
-      // were already recorded on the first attempt, and recording them twice would inflate
-      // the paid funnel far more than the retry is worth. Re-validation below is NOT
-      // skipped: a link deactivated in the last 60 s must still refuse to serve.
-      return await serveDestination(gate, verified, /* isReplay */ true);
+      return await serveDestination(gate, verified,  true);
     }
 
     if (verified.status === "consumed") {
@@ -391,10 +315,8 @@ export async function POST(request: Request): Promise<Response> {
       return unavailableResponse();
     }
 
-    // status === "ok": the token is now consumed.
     return await serveDestination(gate, verified, false);
   } catch {
-    // Defensive net: the endpoint must never surface a 500 or a bare error to the client.
     return unavailableResponse();
   }
 }

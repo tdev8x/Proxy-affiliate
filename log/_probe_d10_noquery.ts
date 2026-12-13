@@ -1,7 +1,3 @@
-// Proves a malformed slug issues NO database query. A dedicated PrismaClient with query
-// logging is injected into the dev singleton slot, so the REAL route handler uses it and
-// every query it emits is counted. Control: a valid request DOES query.
-// Run: node --conditions=react-server --import tsx log/_probe_d10_noquery.ts
 import { PrismaClient } from "@prisma/client";
 
 import { GET } from "@/app/r/[slug]/route";
@@ -16,11 +12,8 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  /* env already present */
 }
 
-// Dedicated probe campaign, never "demo" — the CONTROL request needs a real campaign with an
-// active link (so it queries), and this slug keeps its residue separable and removable.
 const SLUG = "probe-d10-noquery";
 
 const instrumented = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
@@ -28,9 +21,6 @@ let queryCount = 0;
 instrumented.$on("query", () => {
   queryCount += 1;
 });
-// prisma.ts stores its client on globalThis.affToolPrisma in development and getPrisma()
-// returns an existing global unconditionally, so pre-seeding this slot hands the route
-// our instrumented client without touching prisma.ts.
 (globalThis as unknown as { affToolPrisma?: PrismaClient }).affToolPrisma = instrumented;
 
 type Ctx = { params: Promise<{ slug: string }> };

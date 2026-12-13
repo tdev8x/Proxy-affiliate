@@ -1,19 +1,3 @@
-/**
- * Keyset (cursor) pagination over the composite (createdAt DESC, id DESC) key.
- *
- * Why keyset and not OFFSET: ClickLog grows without bound. An OFFSET scan walks and
- * discards every earlier row, so page N gets slower the further you page — a full scan of
- * a table that never stops growing. A keyset cursor seeks straight into the
- * [createdAt] / [createdAt, id] index and, crucially, stays stable when rows are inserted
- * mid-iteration: an OFFSET page would shift under the reader, a keyset anchor would not.
- *
- * The cursor is an opaque base64url token. decodeCursor is total — any deviation from the
- * exact expected shape returns null, and the caller restarts from the first page. That is
- * the same fail-soft philosophy as parseLogsQuery: bad input never throws to the UI.
- *
- * Pure module (no server-only / DB imports): imported by the RSC page and the static probe.
- */
-
 const MAX_CURSOR_LENGTH = 256;
 const MAX_ID_LENGTH = 40;
 

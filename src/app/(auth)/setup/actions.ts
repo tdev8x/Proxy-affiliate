@@ -22,7 +22,6 @@ export async function createOwner(form: FormData) {
     await tx.adminUser.create({ data: { email: email.data, passwordHash, role: "OWNER" } });
     return true;
   });
-  // Commit first. A filesystem failure cannot reopen registration once any account exists.
   if (created) {
     await removeSetupToken().catch(() => console.error("Setup complete. Token cleanup will retry at bootstrap."));
   }

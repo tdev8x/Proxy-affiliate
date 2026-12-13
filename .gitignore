@@ -15,7 +15,6 @@ next-env.d.ts
 log/
 /test/
 
-# Generated deployment artifacts and local Docker configuration
 /docker/aff-tool/
 /docker/*.tar
 /docker/*.tar.gz

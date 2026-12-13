@@ -46,12 +46,10 @@ export function Dialog({ open, onClose, title, children, footer }: DialogProps) 
       ref={dialogRef}
       aria-label={title}
       onCancel={(event) => {
-        // Esc triggers the native `cancel` event; keep React state in sync.
         event.preventDefault();
         onClose();
       }}
       onClick={(event) => {
-        // Native <dialog> reports a backdrop click with the dialog itself as target.
         if (event.target === dialogRef.current) onClose();
       }}
       className="w-full max-w-lg rounded-card border border-border bg-surface p-0 text-content backdrop:bg-black/60"

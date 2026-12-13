@@ -25,11 +25,6 @@ function compareValues(left: unknown, right: unknown): number {
   return String(left ?? "").localeCompare(String(right ?? ""), undefined, { numeric: true });
 }
 
-/**
- * Generic table. Sorting is CLIENT-SIDE and only reorders the rows of the current page —
- * the server paginates with a keyset cursor, so a global sort is not available here. The
- * column header title says so honestly: "Sắp xếp trong trang hiện tại".
- */
 export function DataTable<T>({ columns, rows, getRowKey, emptyState }: DataTableProps<T>) {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");

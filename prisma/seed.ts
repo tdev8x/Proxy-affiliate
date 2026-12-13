@@ -33,8 +33,6 @@ type SeedPlatform = {
   trafficWeight: number;
 };
 
-// Enabled only for SHOPEE so the rotator has a single live platform; the other three
-// stay registered-but-disabled to exercise the multi-platform admin UI.
 const SEED_PLATFORMS: readonly SeedPlatform[] = [
   { provider: "SHOPEE", isEnabled: true, trafficWeight: 100 },
   { provider: "LAZADA", isEnabled: false, trafficWeight: 0 },
@@ -42,7 +40,6 @@ const SEED_PLATFORMS: readonly SeedPlatform[] = [
   { provider: "OTHER", isEnabled: false, trafficWeight: 0 },
 ];
 
-// The three original demo links are DEAL traffic (weights 50/30/20, sum 100).
 const SEED_DEAL_LINKS: readonly SeedLink[] = [
   {
     label: "Shopee Flash Sale",
@@ -73,7 +70,6 @@ const SEED_DEAL_LINKS: readonly SeedLink[] = [
   },
 ];
 
-// HUB traffic demonstrates the 70% bucket (weights 10/10/10/15/15/20/20, sum 100).
 const SEED_HUB_LINKS: readonly SeedLink[] = [
   {
     label: "Shopee Hub - Phones",
@@ -184,7 +180,6 @@ function readAdminPassword(): string {
 
 async function main(): Promise<void> {
   assertNotProduction();
-  // ADMIN_SEED_EMAIL is the lookup key, so it is required unconditionally.
   const adminEmail = readAdminEmail();
 
   const prisma = new PrismaClient();
@@ -195,17 +190,10 @@ async function main(): Promise<void> {
       select: { id: true },
     });
 
-    // ADMIN_SEED_PASSWORD is only read, validated and hashed when the owner row is
-    // missing: an existing row already carries the operator's hash, and rotating that
-    // hash is `npm run db:reset-password`, never the seed.
     if (existingAdmin === null) {
       const adminPassword = readAdminPassword();
       const passwordHash = await bcrypt.hash(adminPassword, BCRYPT_SALT_ROUNDS);
 
-      // Bootstrap-only owner account: create seeds email/passwordHash/OWNER/isActive, while
-      // the update branch is deliberately empty because passwordHash is operator-owned. A
-      // rotated password must survive a re-seed, so the seed only creates the owner account
-      // when it does not exist.
       await prisma.adminUser.upsert({
         where: { email: adminEmail },
         create: {
@@ -218,12 +206,6 @@ async function main(): Promise<void> {
       });
     }
 
-    // Contract for every upsert in this file: the `update` branch may only contain fields
-    // that describe the catalogue/definition (labels, link weights, role, tags, provider,
-    // template copy, timezone) and must NEVER contain fields an operator controls at
-    // runtime. The forbidden set, named explicitly: isActive, isEnabled, archivedAt (except
-    // the documented null), startAt, endAt, fallbackUrl, trafficWeight, passwordHash, and
-    // any SystemSetting valueJson. The seed owns identity and copy, not lifecycle.
     const campaign = await prisma.campaign.upsert({
       where: { slug: DEMO_CAMPAIGN_SLUG },
       create: {
@@ -235,9 +217,6 @@ async function main(): Promise<void> {
         timezone: DEMO_CAMPAIGN_TIMEZONE,
         fallbackUrl: null,
       },
-      // isActive, startAt, endAt and fallbackUrl are operator-owned lifecycle fields
-      // (maintenance switch, scheduling window, last-resort destination), so they are
-      // deliberately absent here: a re-seed must never erase an operator's live state.
       update: {
         name: DEMO_CAMPAIGN_NAME,
         timezone: DEMO_CAMPAIGN_TIMEZONE,
@@ -255,16 +234,11 @@ async function main(): Promise<void> {
           brandColor: null,
           interstitialCopy: null,
         },
-        // isEnabled is the operator's on/off switch in production (and trafficWeight plus
-        // the template columns are their tuning knobs), so the update branch stays empty:
-        // the seed only guarantees the profile row EXISTS, never flips the switch.
         update: {},
       });
     }
 
     for (const key of SETTING_KEYS) {
-      // SETTING_KEYS is derived from SETTING_REGISTRY; this guard documents the contract
-      // and keeps the two from silently drifting apart.
       if (!Object.prototype.hasOwnProperty.call(SETTING_REGISTRY, key)) {
         continue;
       }
@@ -276,7 +250,6 @@ async function main(): Promise<void> {
           valueJson: settingDefault(key),
           updatedById: null,
         },
-        // Insert-only: a re-seed must never overwrite an operator-tuned value.
         update: {},
       });
     }
@@ -303,10 +276,6 @@ async function main(): Promise<void> {
           role: link.role,
           tags: link.tags,
         },
-        // The seed owns the catalogue definition, not the operator's enable/archive
-        // decisions, so isActive is deliberately absent here: a re-seed must never
-        // re-enable a link an operator disabled. archivedAt is still nulled so a re-seed
-        // restores an archived row's bookkeeping, as documented in prisma/README.md.
         update: {
           label: link.label,
           destinationUrl: link.destinationUrl,

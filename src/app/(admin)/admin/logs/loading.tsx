@@ -5,8 +5,6 @@ const ROW_SKELETONS = [0, 1, 2, 3, 4, 5, 6, 7];
 const CELL_SKELETONS = [0, 1, 2, 3, 4, 5, 6, 7];
 
 export default function LogsLoading() {
-  // This route is the dashboard's query chokepoint: a heavy /admin/logs query can take a
-  // while, so the segment renders this table skeleton while the RSC streams in.
   return (
     <>
       <div className="mb-6">

@@ -1,12 +1,3 @@
-// A8a gate — read-only AdminAuditLog browser at /admin/audit: parser contract, page static
-// contract, filter-bar invariant, XSS discipline, keyset pagination semantics, and DB residue.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a8a_audit.ts
-//
-// Exactly 17 checks (P0–P16); TOTAL=17 FAILURES=0 is the expected result.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,7 +11,6 @@ import type { AuditQuery } from "@/lib/admin/audit-query";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 type RawParams = Record<string, string | string[] | undefined>;
@@ -57,14 +47,12 @@ const ACTOR_EMAIL = "probe-a8a@example.invalid";
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// Module scope so the catch handler can clean up even when a check throws mid-run.
 const ownIds: string[] = [];
 
 async function main(): Promise<void> {
   const prisma = getPrisma();
   const redis = getRedis();
 
-  // ------------------------------------------------------------------ static contract (P0–P6)
   const pageSource = stripComments(readSource(PAGE));
   const filterBarSource = stripComments(readSource(FILTER_BAR));
   const tableSource = stripComments(readSource(TABLE));
@@ -129,7 +117,6 @@ async function main(): Promise<void> {
     record(sidebarSource.includes('href: "/admin/audit"'), "(P6) sidebar: /admin/audit route still registered", `present=${sidebarSource.includes('href: "/admin/audit"')}`);
   }
 
-  // ------------------------------------------------------------------ parser contract (P7–P9)
   {
     const q = parseAuditQuery({});
     const ok =
@@ -195,8 +182,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ DB-backed (P10–P16)
-  // Snapshot everything before inserting a single probe row.
   const baselineAudit = await prisma.adminAuditLog.count();
   const baselineClick = await prisma.clickLog.count();
   const baselineVisitor = await prisma.visitorSession.count();
@@ -205,8 +190,6 @@ async function main(): Promise<void> {
 
   const now = Date.now();
 
-  // Main keyset rows: entityType Campaign / entityId probe-a8a-main, descending by createdAt.
-  // DESC display order: rowA (now-2h), rowB (now-3h), rowC (now-4h), rowD (now-5h).
   const rowA = await prisma.adminAuditLog.create({
     data: { actorEmail: ACTOR_EMAIL, action: "campaign.create", entityType: "Campaign", entityId: "probe-a8a-main", beforeJson: Prisma.DbNull, afterJson: Prisma.DbNull, createdAt: new Date(now - 2 * HOUR_MS) },
   });
@@ -221,7 +204,6 @@ async function main(): Promise<void> {
   });
   ownIds.push(rowA.id, rowB.id, rowC.id, rowD.id);
 
-  // Range rows: entityId probe-a8a-range, one recent (within 30d) one old (40d ago).
   const rowRangeRecent = await prisma.adminAuditLog.create({
     data: { actorEmail: ACTOR_EMAIL, action: "link.create", entityType: "Campaign", entityId: "probe-a8a-range", beforeJson: Prisma.DbNull, afterJson: Prisma.DbNull, createdAt: new Date(now - 1 * HOUR_MS) },
   });
@@ -230,13 +212,11 @@ async function main(): Promise<void> {
   });
   ownIds.push(rowRangeRecent.id, rowRangeOld.id);
 
-  // Decoy: different entityType, must not match entityType+entityId queries.
   const decoy = await prisma.adminAuditLog.create({
     data: { actorEmail: ACTOR_EMAIL, action: "link.create", entityType: "AffiliateLink", entityId: "probe-a8a-main", beforeJson: Prisma.DbNull, afterJson: Prisma.DbNull, createdAt: new Date(now - 2 * HOUR_MS) },
   });
   ownIds.push(decoy.id);
 
-  // Null round-trip row.
   const nullRow = await prisma.adminAuditLog.create({
     data: { actorEmail: ACTOR_EMAIL, action: "platform.enable", entityType: "PlatformProfile", entityId: "probe-a8a-null", beforeJson: Prisma.DbNull, afterJson: Prisma.DbNull, createdAt: new Date(now - 2 * HOUR_MS) },
   });
@@ -264,7 +244,6 @@ async function main(): Promise<void> {
     };
   }
 
-  // ------------------------------------------------------------------ P10: range filter
   {
     const daysStart = new Date(now - 30 * DAY_MS);
     const fetched = await prisma.adminAuditLog.findMany({
@@ -275,7 +254,6 @@ async function main(): Promise<void> {
     record(ok, "(P10) range filter: createdAt >= now-30d returns recent, not 40d-old row", `count=${fetched.length} id=${fetched[0]?.id ?? "none"}`);
   }
 
-  // ------------------------------------------------------------------ P11: entityType + entityId
   {
     const fetched = await prisma.adminAuditLog.findMany({
       where: baseKeyset,
@@ -287,7 +265,6 @@ async function main(): Promise<void> {
     record(ok, "(P11) entityType + entityId returns exactly own matching rows, decoy excluded", `count=${fetched.length} decoyPresent=${ids.has(decoy.id)}`);
   }
 
-  // ------------------------------------------------------------------ P12: keyset next (lt tuple + DESC)
   {
     const limit = 1;
     const fetched = await prisma.adminAuditLog.findMany({
@@ -302,7 +279,6 @@ async function main(): Promise<void> {
     record(ok, "(P12) keyset next: lt tuple + DESC returns only strictly-older rows, overflow holds", `count=${fetched.length} limit=${limit} olderThanB=${allOlder}`);
   }
 
-  // ------------------------------------------------------------------ P13: keyset prev (gt tuple + ASC)
   {
     const limit = 1;
     const fetched = await prisma.adminAuditLog.findMany({
@@ -317,14 +293,12 @@ async function main(): Promise<void> {
     record(ok, "(P13) keyset prev: gt tuple + ASC returns only strictly-newer rows", `count=${fetched.length} limit=${limit} newerThanB=${allNewer}`);
   }
 
-  // ------------------------------------------------------------------ P14: null round-trip
   {
     const reRead = await prisma.adminAuditLog.findUnique({ where: { id: nullRow.id }, select: { beforeJson: true } });
     const ok = reRead !== null && reRead.beforeJson === null;
     record(ok, "(P14) null round-trip: DbNull re-reads as JS null", `beforeJson=${JSON.stringify(reRead?.beforeJson)}`);
   }
 
-  // ------------------------------------------------------------------ P15: count on cursor-free baseWhere vs anchored subset
   {
     const totalCount = await prisma.adminAuditLog.count({ where: baseKeyset });
     const anchored = await prisma.adminAuditLog.findMany({
@@ -337,7 +311,6 @@ async function main(): Promise<void> {
     record(ok, "(P15) count on baseWhere equals full set while anchored findMany is a strict subset", `count=${totalCount} anchored=${anchored.length}`);
   }
 
-  // ------------------------------------------------------------------ P16: residue after cleanup
   let p16Ok = false;
   let p16Measured = "error";
   try {
@@ -374,14 +347,11 @@ main().catch(async (error: unknown) => {
   console.log(`TOTAL=${total} FAILURES=${failures}`);
   process.exitCode = 1;
   try {
-    // Best-effort residue cleanup on any failure path: delete ONLY the ids this probe
-    // inserted (empty list before the first insert => nothing matches, nothing deleted).
     if (ownIds.length > 0) {
       await getPrisma().adminAuditLog.deleteMany({ where: { id: { in: ownIds } } });
     }
     await disconnectPrisma();
     await disconnectRedis();
   } catch {
-    // best effort
   }
 });

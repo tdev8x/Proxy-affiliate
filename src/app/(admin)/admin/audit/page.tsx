@@ -16,17 +16,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/**
- * /admin/audit — read-only browser over AdminAuditLog.
- *
- * Auth is the (admin) layout's job (verifySessionCookie + cookie gate). This page deliberately
- * does NOT read the session cookie or re-implement the gate. No Server Action, no write path:
- * it is purely a read view and never selects the internal `actorId` or the always-null
- * `ipAddress` / `userAgent`, so nothing internal leaks into the RSC flight payload.
- *
- * Pagination is keyset over (createdAt DESC, id DESC): the cursor is an anchor into the
- * index, not an offset. `take: limit + 1` fetches one extra row purely to answer hasNext.
- */
 export default async function AuditPage({
   searchParams,
 }: {
@@ -38,22 +27,12 @@ export default async function AuditPage({
   const cursor = query.cursor !== null ? decodeCursor(query.cursor) : null;
   const daysStart = new Date(Date.now() - query.days * DAY_MS);
 
-  // Base filter: only the combinations the AdminAuditLog indexes support.
-  // - createdAt >= daysStart always (range on [createdAt]).
-  // - entityType / action / entityId / actorEmail are optional; each rides on the range.
-  // - entityType + entityId together hit the [entityType, entityId] index.
   const baseWhere: Prisma.AdminAuditLogWhereInput = { createdAt: { gte: daysStart } };
   if (query.entityType !== null) baseWhere.entityType = query.entityType;
   if (query.action !== null) baseWhere.action = query.action;
   if (query.entityId !== null) baseWhere.entityId = query.entityId;
   if (query.actor !== null) baseWhere.actorEmail = query.actor;
 
-  // Direction. Page 2+ is reached with a single opaque cursor. "Next" walks older rows via
-  // the lt keyset tuple below. "Prev" must walk NEWER rows, so it carries nav=prev and uses
-  // the mirrored gt tuple — without that, a first-row anchor would shift the window forward
-  // by one row instead of going back. nav is read straight from the raw params so it stays
-  // out of the AuditQuery contract (parseAuditQuery ignores unknown params). dir stays reserved
-  // for sorting and is never used.
   const rawNav = params.nav;
   const goPrev = (Array.isArray(rawNav) ? rawNav[0] : rawNav) === "prev";
 
@@ -73,7 +52,6 @@ export default async function AuditPage({
       };
       orderBy = [{ createdAt: "asc" }, { id: "asc" }];
     } else {
-      // Keyset tuple for the next page: strictly "before" the anchor in (createdAt, id) DESC.
       where = {
         ...baseWhere,
         OR: [
@@ -88,11 +66,6 @@ export default async function AuditPage({
   const [fetched, total] = await Promise.all([
     prisma.adminAuditLog.findMany({
       where,
-      // Explicit select, never the full row: this object is passed as props to a client
-      // component, so every selected field is serialised into the RSC flight payload in
-      // the HTML. `actorId`, `ipAddress` and `userAgent` are deliberately NOT selected:
-      // `actorId` is an internal session identifier, and `ipAddress` / `userAgent` are always
-      // NULL by design (§2), so selecting them would leak internals into flight data.
       select: {
         id: true,
         actorEmail: true,
@@ -106,8 +79,6 @@ export default async function AuditPage({
       orderBy,
       take: query.limit + 1,
     }),
-    // Total for the filter ignoring the cursor: everything the current filters match,
-    // not just what remains after the anchor.
     prisma.adminAuditLog.count({ where: baseWhere }),
   ]);
 
@@ -121,15 +92,13 @@ export default async function AuditPage({
     hasPrev = false;
     rows = overflow ? fetched.slice(0, query.limit) : fetched;
   } else if (goPrev) {
-    // Ascending fetch: the row closest to the anchor comes first. Trim the extra NEWEST row
-    // (it proves a page further up exists) then reverse to the DESC display order.
     const trimmed = overflow ? fetched.slice(0, query.limit) : fetched;
     rows = [...trimmed].reverse();
-    hasPrev = overflow; // more, newer rows exist above this page
-    hasNext = true; // we arrived from a page below, so older rows always exist
+    hasPrev = overflow;
+    hasNext = true;
   } else {
     hasNext = overflow;
-    hasPrev = true; // any page reached by a next cursor has newer rows before it
+    hasPrev = true;
     rows = overflow ? fetched.slice(0, query.limit) : fetched;
   }
 

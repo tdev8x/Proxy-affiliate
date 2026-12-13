@@ -1,12 +1,5 @@
 import type { NextConfig } from "next";
 
-// Baseline response headers for the visitor interstitial only. The document is fully
-// self-contained (one inline <style>, one inline <script>, no external asset), so
-// default-src 'none' with 'unsafe-inline' for style/script is the tightest policy that
-// still renders. connect-src 'self' allows the token-mode claim fetch (same origin only).
-// Referrer-Policy stays strict-origin-when-cross-origin so the merchant
-// still receives an origin referrer, matching the page's <meta name="referrer" content="origin">.
-// Deliberately NOT global: /api/health and future admin routes need their own policy.
 const INTERSTITIAL_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },

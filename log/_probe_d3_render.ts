@@ -1,5 +1,3 @@
-// D3.1 — token-render harness. Pure renderer checks only (no DB/Redis/network). Run:
-//   npx tsx --conditions=react-server log/_probe_d3_render.ts
 import { createHash } from "node:crypto";
 import { createContext, runInContext } from "node:vm";
 
@@ -18,14 +16,11 @@ function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-const DIRECT_FILLED_EXPECTED_BYTES = 1218;
-const DIRECT_FILLED_EXPECTED_SHA = "6c3e4e23afe959b0ed2703d8b9a8ac263af58b6e92b8a358e1b66a5c9d5f55f8";
-const DIRECT_DEFAULTS_EXPECTED_BYTES = 1142;
-const DIRECT_DEFAULTS_EXPECTED_SHA = "2333925b8c3e115ccfc47aef791a06811ca57ede7d15f39e52f5ee68ec90f6c6";
+const DIRECT_FILLED_EXPECTED_BYTES = 1157;
+const DIRECT_FILLED_EXPECTED_SHA = "79837113c1ea94d29be69141715feb6fefd4709ce14afb04bf15c7b6945fd225";
+const DIRECT_DEFAULTS_EXPECTED_BYTES = 1081;
+const DIRECT_DEFAULTS_EXPECTED_SHA = "901f262dc2227cf06f55ddd5011238ccd9d44c076a604d391b2fd37da8e96e37";
 
-// ---------------------------------------------------------------------------
-// 1 + 2 — direct mode stays byte-identical (mode omitted == mode:"direct")
-// ---------------------------------------------------------------------------
 const directFilled = renderInterstitial({
   destinationUrl: "https://example.com/offer?a=1&b=2",
   delayMs: 1800,
@@ -66,9 +61,6 @@ check(
   "explicit === omitted",
 );
 
-// ---------------------------------------------------------------------------
-// 3 — hostile token cannot break out of the inline script
-// ---------------------------------------------------------------------------
 const hostileToken = `"><script>alert(1)</script>`;
 const tokenDoc = renderInterstitial({
   mode: "token",
@@ -82,7 +74,6 @@ const scriptBody = tokenDoc.slice(tokenDoc.indexOf("<script>") + "<script>".leng
 
 const rawAlert = /<script>\s*alert\(1\)/.test(tokenDoc) || scriptBody.includes("<script>alert(1)");
 const scriptBreakout = scriptBody.includes("</script>");
-// The token must appear only as an escaped JavaScript string literal.
 const escapedTokenLiteral = JSON.stringify(hostileToken)
   .replace(/</g, "\\u003c")
   .replace(/>/g, "\\u003e")
@@ -94,9 +85,6 @@ check(
   `rawAlert=${rawAlert} scriptBreakout=${scriptBreakout} tokenAsLiteral=${tokenAsLiteral}`,
 );
 
-// ---------------------------------------------------------------------------
-// 4 — token document carries no destination and keeps the safety floor
-// ---------------------------------------------------------------------------
 const cleanTokenDoc = renderInterstitial({
   mode: "token",
   token: "opaque.token.value",
@@ -121,9 +109,6 @@ check(
   `forbiddenHits=[${forbiddenHits.join(",")}] requiredMissing=[${requiredMissing.join(",")}]`,
 );
 
-// ---------------------------------------------------------------------------
-// 5 — emitted script performs the claim fetch with a bounded attempt guard
-// ---------------------------------------------------------------------------
 const cleanScript = cleanTokenDoc.slice(
   cleanTokenDoc.indexOf("<script>") + "<script>".length,
   cleanTokenDoc.indexOf("</script>"),
@@ -144,11 +129,6 @@ check(
   `scriptMissing=[${scriptMissing.join(",")}] hasSetInterval=${cleanScript.includes("setInterval")}`,
 );
 
-// ---------------------------------------------------------------------------
-// 6–10 — the emitted token script, executed for real in node:vm against a mocked
-// browser and a single-use claim endpoint. Substring checks cannot see a late loser
-// overwriting a released destination; these scenarios can.
-// ---------------------------------------------------------------------------
 const MERCHANT = "https://merchant.example/offer";
 const THANKYOU = "/api/claim";
 

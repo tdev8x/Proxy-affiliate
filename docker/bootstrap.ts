@@ -4,7 +4,6 @@ import { SETTING_KEYS, settingDefault } from "../src/lib/settings/registry";
 
 const db = new PrismaClient();
 
-// Production creates no sample campaigns, links or traffic. Never reset an existing owner.
 async function bootstrap() {
   await db.$transaction(async (tx) => {
     await prepareSetup(tx);

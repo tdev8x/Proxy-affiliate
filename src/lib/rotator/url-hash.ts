@@ -1,13 +1,5 @@
 import { createHash } from "node:crypto";
 
-/**
- * The ONLY place allowed to produce a value for `AffiliateLink.urlHash`:
- * the seed, the admin CRUD layer and the rotator must all call `hashDestinationUrl`.
- *
- * It is also the single gate that enforces the destination scheme: anything that is not
- * exactly http: or https: throws, so a javascript:/data:/file:/vbscript:/blob: URL can
- * never be hashed here and can never be served by the rotator.
- */
 
 const DEFAULT_PORTS: Readonly<Record<string, string>> = {
   "http:": "80",
@@ -47,9 +39,6 @@ export function canonicalizeUrl(raw: string): string {
   const protocol = parsed.protocol.toLowerCase();
   const hostname = parsed.hostname.toLowerCase();
 
-  // Scheme allowlist. new URL() normalises the case of the protocol, so HTTPS:// arrives
-  // here as "https:" and passes; the raw input is never compared. This is a gate on the
-  // canonical form, and it lives here so urlHash and the served URL share one chokepoint.
   if (protocol !== "http:" && protocol !== "https:") {
     throw new InvalidDestinationUrlError(
       `Destination URL scheme must be http or https: ${describe(trimmed)}`,
@@ -70,7 +59,6 @@ export function hashDestinationUrl(raw: string): string {
   return createHash("sha256").update(canonicalizeUrl(raw), "utf8").digest("hex");
 }
 
-/** True only for an absolute http(s) URL. Serve-time guard for DB columns. */
 export function isServedUrl(raw: string | null): boolean {
   if (raw === null || raw.trim().length === 0) {
     return false;
@@ -83,13 +71,6 @@ export function isServedUrl(raw: string | null): boolean {
   }
 }
 
-/**
- * The ONLY serve-time integrity check for D35: an affiliate link is eligible only while its
- * stored `urlHash` still equals `hashDestinationUrl(destinationUrl)`. A false link is
- * ineligible (treated like a missing campaign/link — an operator fault that falls through the
- * fallback chain), never an error. This NEVER throws: a tampered non-http(s) destinationUrl
- * makes the hash computation throw, which must surface as `false`, not as a 500.
- */
 export function isUrlHashIntact(link: {
   readonly destinationUrl: string;
   readonly urlHash: string;

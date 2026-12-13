@@ -51,6 +51,5 @@ export async function disconnectPrisma(): Promise<void> {
   try {
     await instance.$disconnect();
   } catch {
-    // Disconnect is best effort; cleanup above must still happen.
   }
 }

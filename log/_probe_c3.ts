@@ -1,15 +1,3 @@
-// Probe #11-C3 batch proof + end-to-end propagation.
-//
-// Part A (batch proof): enable safe_mode_enabled=true in SystemSetting, DEL every
-// settings:* Redis key, call GET once -> assert 503 + Set-Cookie, then count the
-// settings:* keys warmed by the single batch call. The batch should warm exactly its
-// BATCH_KEYS, plus the gate's independent custom_ua_blocklist read.
-// Part B (propagation): set interstitial_delay_ms=0, DEL settings:*, GET /r/probe-c3 ->
-// 200, body contains go(); but not setTimeout(go.
-//
-// Run: node --conditions=react-server --import tsx log/_probe_c3.ts
-//
-// Every DB/Redis/setting mutation is restored in a finally block.
 import { Prisma } from "@prisma/client";
 
 import { GET } from "@/app/r/[slug]/route";
@@ -28,11 +16,8 @@ import {
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
-// Dedicated probe campaign, never "demo". Part B's delay=0 serve is a real 200 that writes
-// one ClickLog + one VisitorSession; this slug keeps that residue separable and removable.
 const SLUG = "probe-c3";
 
 let passed = 0;
@@ -97,11 +82,6 @@ async function runParts(visitorKeys: string[]): Promise<void> {
     "hidden_tab_timeout_s",
   ];
 
-  // ------------------------------------------------------------------
-  // Part A — batch proof
-  // ------------------------------------------------------------------
-  // The row MUST be awaited before the optional chain: `await x?.field` binds the optional
-  // chain to the PROMISE (`await (undefined)` = undefined), so it never reads the DB value.
   const originalSafeModeRow = await prisma.systemSetting.findUnique({
     where: { key: "safe_mode_enabled" },
   });
@@ -124,7 +104,7 @@ async function runParts(visitorKeys: string[]): Promise<void> {
     const batchPresent = BATCH_KEYS.every((k) =>
       warmed.includes(`${REDIS_KEY_PREFIX_SETTING}${k}`),
     );
-    const batchOnly = warmed.length === BATCH_KEYS.length + 1 && batchPresent; // + custom_ua_blocklist (gate)
+    const batchOnly = warmed.length === BATCH_KEYS.length + 1 && batchPresent;
 
     record(
       res.status === 503 && setCookie !== null,
@@ -151,16 +131,11 @@ async function runParts(visitorKeys: string[]): Promise<void> {
     if (keys.length > 0) await redis.del(...keys);
   }
 
-  // ------------------------------------------------------------------
-  // Part B — end-to-end propagation
-  // ------------------------------------------------------------------
   const originalDelayRow = await prisma.systemSetting.findUnique({
     where: { key: "interstitial_delay_ms" },
   });
   const originalDelay = originalDelayRow === null ? null : originalDelayRow.valueJson;
 
-  // Part B needs a 200 serve, which safe mode suppresses. Capture and force it OFF here so the
-  // check is hermetic: it must pass whether the operator had safe mode on or off.
   const partBSafeModeRow = await prisma.systemSetting.findUnique({
     where: { key: "safe_mode_enabled" },
   });
@@ -188,8 +163,6 @@ async function runParts(visitorKeys: string[]): Promise<void> {
     const hasGo = body.includes("go();");
     const noSetTimeoutGo = !body.includes("setTimeout(go");
 
-    // Part B is the only full serve in this probe, so it is the only request that mints a
-    // VisitorSession + ClickLog row. Record the implied visitorKey for exact cleanup.
     const partBKey = visitorKeyFromSetCookie(res.headers.get("set-cookie"));
     if (partBKey !== null) visitorKeys.push(partBKey);
 

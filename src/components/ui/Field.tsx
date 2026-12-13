@@ -21,7 +21,6 @@ export function Field({
   children,
   className,
 }: FieldProps) {
-  // Hint and error occupy the same slot so switching between them causes no layout shift.
   const hasMessage = Boolean(error || hint);
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>

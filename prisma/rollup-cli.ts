@@ -4,15 +4,6 @@ import { getEnv } from "../src/lib/config/env";
 import { disconnectPrisma } from "../src/lib/db/prisma";
 import { disconnectRedis } from "../src/lib/db/redis";
 
-/**
- * DailyStat rollup CLI (D44). Mirrors prisma/retention-cleanup.ts: dev-only guard, explicit
- * .env load, singleton clients, disconnect in finally. DRY-RUN is the default; only the
- * literal "--apply" flag writes. Reads CLICK_LOG_RETENTION_DAYS through getEnv() (never
- * process.env directly) so the window matches the retention job exactly.
- *
- * Default range is [today - retentionDays, today] in UTC. Override with
- * --from=YYYY-MM-DD --to=YYYY-MM-DD (both inclusive, validated).
- */
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -43,7 +34,6 @@ async function main(): Promise<void> {
   try {
     process.loadEnvFile();
   } catch {
-    // No .env file (configuration supplied entirely via the environment); nothing to load.
   }
 
   const retentionDays = getEnv().CLICK_LOG_RETENTION_DAYS;

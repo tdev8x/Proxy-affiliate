@@ -1,16 +1,3 @@
-// A6c gate — the PlatformProfile admin UI write path: the service layer (validate provider +
-// value -> findUnique -> update -> best-effort audit) plus the two Server Actions' static auth
-// gate and the page/panel static contract, proven headlessly with full snapshot/restore.
-//
-// DB-backed: it imports the real service and exercises enable/disable/weight writes, then
-// restores every PlatformProfile row EXACTLY (including updatedAt, via raw SQL so @updatedAt
-// does not restamp) and deletes only its own audit rows in the finally. Redis is only leveraged
-// for its DBSIZE census; the write path never touches the settings cache.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a6c_platforms.ts
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -32,7 +19,6 @@ import { SETTING_KEYS } from "@/lib/settings/registry";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 type RedisClient = ReturnType<typeof getRedis>;
@@ -72,14 +58,10 @@ function readSource(relativePath: string): string {
   return readFileSync(join(process.cwd(), relativePath), "utf8");
 }
 
-// Removes block and line comments so an identifier that appears only in prose does not count as
-// a code reference (copied from _probe_a6b2_form.ts).
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 }
 
-// Mirror of the service's private isValidWeight, used only for the P14 self-detect control so the
-// harness proves it can distinguish a rejected value (-1) from an accepted one (500).
 function isValidWeight(value: unknown): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10_000;
 }
@@ -140,7 +122,6 @@ function profilesEqual(a: readonly ProfileRow[], b: readonly ProfileRow[]): bool
   return true;
 }
 
-// A compact fingerprint of everything a rejected write must NOT change.
 async function captureState(prisma: PrismaClient): Promise<string> {
   const rows = await prisma.platformProfile.findMany({
     orderBy: { provider: "asc" },
@@ -178,7 +159,6 @@ async function main(): Promise<void> {
   const redis = getRedis();
   await waitForRedisReady(redis);
 
-  // A REAL existing admin — never fabricate a uid.
   const admin = await prisma.adminUser.findFirst();
   if (admin === null) {
     record(false, "(PRECOND) a real AdminUser row exists to resolve a non-fabricated actor", "adminRow=absent");
@@ -191,8 +171,6 @@ async function main(): Promise<void> {
 
   const actor: SettingActor = { actorId: admin.id, actorEmail: admin.email };
 
-  // D66 lesson: audit rows get their createdAt from Postgres now(), NOT from Node. The cleanup
-  // marker must come from the SAME clock with a safety margin.
   const dbRows = await prisma.$queryRaw<{ db_now: Date }[]>`SELECT CURRENT_TIMESTAMP AS db_now`;
   const dbNow = dbRows[0]?.db_now;
   if (!(dbNow instanceof Date)) {
@@ -203,9 +181,6 @@ async function main(): Promise<void> {
   }
   const probeStart = new Date(dbNow.getTime() - 2_000);
 
-  // P0 — the marker above is only trustworthy while host and database clocks agree. When they
-  // drift (measured: dev host was +7h ahead of the Postgres container) the cleanup window is
-  // wrong in both directions, so surface the skew instead of silently relying on it.
   const hostClock = new Date();
   const skewSeconds = Math.round((hostClock.getTime() - dbNow.getTime()) / 1000);
   record(
@@ -214,7 +189,6 @@ async function main(): Promise<void> {
     `db=${dbNow.toISOString()} host=${hostClock.toISOString()} skewSeconds=${skewSeconds}`,
   );
 
-  // ------------------------------------------------------------------ baseline snapshot
   const profilesSnapshot = await snapshotProfiles(prisma);
   const splitRow = await prisma.systemSetting.findUnique({
     where: { key: "platform_split_enabled" },
@@ -229,8 +203,6 @@ async function main(): Promise<void> {
   const dbsizeSnapshot = await redis.dbsize();
 
   try {
-    // ------------------------------------------------------------------ P1:
-    // PLATFORM_PROVIDER_ORDER equals the 4 ProviderType values, both directions, no dupes.
     {
       const enumValues = Object.values(ProviderType).sort();
       const orderCopy = [...PLATFORM_PROVIDER_ORDER];
@@ -247,8 +219,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P2:
-    // listPlatformProfiles(): exact order, only the 4 view keys, updatedAt is an ISO string.
     {
       const views = await listPlatformProfiles();
       const orderOk = views.every((view, index) => view.provider === PLATFORM_PROVIDER_ORDER[index]);
@@ -265,7 +235,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P3: baseline census
     {
       const campaign = await prisma.campaign.count();
       const affiliate = await prisma.affiliateLink.count();
@@ -287,7 +256,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P4: disable SHOPEE + audit
     {
       const result = await setPlatformEnabled(actor, "SHOPEE", false);
       const row = await readProfile(prisma, "SHOPEE");
@@ -319,7 +287,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P5: re-enable SHOPEE
     {
       const result = await setPlatformEnabled(actor, "SHOPEE", true);
       const row = await readProfile(prisma, "SHOPEE");
@@ -340,7 +307,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P6: invalid provider, zero delta
     {
       const before = await captureState(prisma);
       const result = await setPlatformEnabled(actor, "FAKE" as PlatformProvider, true);
@@ -353,7 +319,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P7: runtime-typed enabled (D65 lock)
     {
       const before = await captureState(prisma);
       const asString = await setPlatformEnabled(actor, "SHOPEE", "false" as unknown as boolean);
@@ -372,7 +337,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P8: weight LAZADA 0 -> 500 + audit
     {
       const result = await setPlatformWeight(actor, "LAZADA", 500);
       const row = await readProfile(prisma, "LAZADA");
@@ -403,14 +367,11 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P9: weight matrix
     {
-      // Accepted bounds (real writes, restored in finally).
       const w0 = await setPlatformWeight(actor, "OTHER", 0);
       const w10000 = await setPlatformWeight(actor, "OTHER", 10_000);
       const acceptedOk = w0.ok && w10000.ok;
 
-      // Rejected matrix — must leave the DB/audit fingerprint untouched.
       const before = await captureState(prisma);
       const rMinus1 = await setPlatformWeight(actor, "TIKTOK_SHOP", -1);
       const rOver = await setPlatformWeight(actor, "TIKTOK_SHOP", 10_001);
@@ -428,14 +389,12 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P10: invalid provider on weight
     {
       const result = await setPlatformWeight(actor, "FAKE" as PlatformProvider, 100);
       const ok = !result.ok && result.reason === "INVALID_PROVIDER";
       record(ok, '(P10) setPlatformWeight("FAKE",100) -> INVALID_PROVIDER', `reason=${reasonOf(result)}`);
     }
 
-    // ------------------------------------------------------------------ P11: static action auth gate
     {
       let source = "";
       try {
@@ -464,7 +423,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P12: static page contract
     {
       let source = "";
       try {
@@ -485,7 +443,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P13: static panel contract
     {
       let source = "";
       try {
@@ -504,10 +461,7 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P14: SELF-DETECT positive control
     {
-      // The mirror predicate must reject -1 and accept 500; the REAL service must agree on -1
-      // (and leave zero delta), proving P9-P10 are not vacuously passing.
       const predicateRejects = !isValidWeight(-1);
       const predicateAccepts = isValidWeight(500);
       const before = await captureState(prisma);
@@ -523,16 +477,7 @@ async function main(): Promise<void> {
   } catch (error: unknown) {
     record(false, "gate threw", errMsg(error));
   } finally {
-    // ---------------------------------------------------------------- SELF-RESTORE profiles
-    // Raw SQL so @updatedAt does NOT restamp: the restored updatedAt must be byte-identical.
     try {
-      // SCHEMA FACT: `createdAt`/`updatedAt` are `timestamp WITHOUT time zone`, not timestamptz.
-      // Prisma stores and reads them as UTC wall-clock. Assigning a `timestamptz` (e.g. plain
-      // to_timestamp(n)) to such a column first converts it into the session TimeZone
-      // (Asia/Ho_Chi_Minh = +07), which shifted restored rows by +7h in a measured run.
-      // `AT TIME ZONE 'UTC'` yields the UTC wall-clock explicitly, so the restore is identical
-      // no matter what the session TZ or host TZ happens to be. A JS number parameter is passed
-      // through verbatim (unlike a JS Date, which node-postgres serializes in the local zone).
       for (const row of profilesSnapshot) {
         const created = row.createdAt.getTime() / 1000;
         const updated = row.updatedAt.getTime() / 1000;
@@ -552,7 +497,6 @@ async function main(): Promise<void> {
       console.log(`RESTORE profiles failed: ${errMsg(error)}`);
     }
 
-    // ---------------------------------------------------------------- SELF-RESTORE audit rows
     try {
       await prisma.adminAuditLog.deleteMany({
         where: {
@@ -565,7 +509,6 @@ async function main(): Promise<void> {
       console.log(`RESTORE audit delete failed: ${errMsg(error)}`);
     }
 
-    // ---------------------------------------------------------------- SELF-RESTORE split setting
     try {
       const current = await prisma.systemSetting.findUnique({
         where: { key: "platform_split_enabled" },
@@ -587,7 +530,6 @@ async function main(): Promise<void> {
       console.log(`RESTORE split setting failed: ${errMsg(error)}`);
     }
 
-    // ---------------------------------------------------------------- SELF-RESTORE redis
     try {
       for (const key of await scanAllKeys(redis)) {
         if (!redisEntries.has(key)) {
@@ -608,7 +550,6 @@ async function main(): Promise<void> {
       console.log(`RESTORE redis failed: ${errMsg(error)}`);
     }
 
-    // ---------------------------------------------------------------- P15: final residue
     let finalOk = false;
     let measured = "error";
     try {

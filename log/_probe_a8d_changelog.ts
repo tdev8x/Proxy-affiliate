@@ -1,14 +1,3 @@
-// A8d gate — /admin/changelog: PublicChangelog CRUD with server-side sanitization. Static
-// contract + sanitizer/parser unit behaviour + Postgres-backed CRUD/audit + list honesty +
-// snapshot/restore residue (D61/D57). Postgres-only: it never touches Redis for writes and
-// never warms the shared Redis client (keeps _probe_d59_gate's DBSIZE=1 assertion green).
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a8d_changelog.ts
-//
-// Exactly 16 checks (P0–P15); TOTAL=16 FAILURES=0 is the expected result.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -33,7 +22,6 @@ import { withStandaloneRedis } from "./_probe_support";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const SVC = "src/lib/admin/changelog.ts";
@@ -83,14 +71,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
-// Module scope so the catch path can clean up even when a check throws mid-run.
 const createdIds: string[] = [];
 let baselinePublicChangelog = 0;
 let baselineAudit = 0;
 let baselineDbsize = 0;
 let baselineSettingsKeys = 0;
 
-/** Delete every probe-created row by EXACT id (never deleteMany({})), then probe audit rows. */
 async function cleanup(): Promise<void> {
   const prisma = getPrisma();
   if (createdIds.length > 0) {
@@ -102,7 +88,6 @@ async function cleanup(): Promise<void> {
 async function main(): Promise<void> {
   const prisma = getPrisma();
 
-  // ------------------------------------------------------------------ static sources
   const svcRaw = tryRead(SVC);
   const actionsRaw = tryRead(ACTIONS);
   const pageRaw = tryRead(PAGE);
@@ -118,7 +103,6 @@ async function main(): Promise<void> {
   const table = stripComments(tableRaw ?? "");
   const editor = stripComments(editorRaw ?? "");
 
-  // ------------------------------------------------------------------ P0: scope + registration
   {
     const files = [svcRaw, actionsRaw, pageRaw, tableRaw, editorRaw, loadingRaw, errorRaw, probeRaw];
     const allExist = files.every((text) => text !== null && text.length > 0);
@@ -134,10 +118,8 @@ async function main(): Promise<void> {
     const idxD59 = gatesSrc.indexOf(d59Lit);
     const present = idxA8c >= 0 && idxA8d >= 0 && idxD59 >= 0;
     const ordered = idxA8c >= 0 && idxA8d > idxA8c && idxD59 > idxA8d;
-    // Adjacency: nothing but a comma/whitespace between the a8c literal and the a8d literal.
     const adjacencyClean =
       idxA8c >= 0 && idxA8d > idxA8c && !gatesSrc.slice(idxA8c + a8cLit.length, idxA8d).includes('"');
-    // d59 is still LAST: no further quoted literal before the closing bracket.
     const afterD59 = idxD59 >= 0 ? gatesSrc.slice(idxD59 + d59Lit.length) : "";
     const bracketAt = afterD59.indexOf("]");
     const betweenD59AndClose = bracketAt >= 0 ? afterD59.slice(0, bracketAt) : afterD59;
@@ -155,7 +137,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P1: action gate
   {
     const hasUseServer = (actionsRaw ?? "").includes('"use server"');
     const gateCount = (
@@ -177,7 +158,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P2: sanitizer unit
   {
     const hostile =
       '<script>alert(1)</script><p onclick="x()">ok</p><a href="javascript:alert(1)">bad</a><a href="https://example.com">good</a><img src=x onerror=alert(1)><style>body{}</style><iframe src="https://evil"></iframe><div class="x" style="y">text</div>';
@@ -196,10 +176,9 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P3: parser boundaries
   {
     const validBody = "<p>x</p>";
-    const astralTitle = "😀".repeat(80); // 160 UTF-16 units, 80 code points
+    const astralTitle = "😀".repeat(80);
     const astralLenOk = astralTitle.length === 160;
 
     const cases: { label: string; result: ReturnType<typeof parseChangelogInput>; expectOk: boolean }[] = [
@@ -208,8 +187,6 @@ async function main(): Promise<void> {
       { label: "161-cp-title", result: parseChangelogInput("a".repeat(161), validBody), expectOk: false },
       { label: "160-cp-title", result: parseChangelogInput("a".repeat(160), validBody), expectOk: true },
       { label: "astral-80-cp", result: parseChangelogInput(astralTitle, validBody), expectOk: true },
-      // PM hardening: 81 astral emoji = 162 UTF-16 units but 81 code points — must be ACCEPTED.
-      // The 80-emoji case alone cannot falsify a UTF-16 counting regression (160 <= 160 both ways).
       { label: "astral-81-cp", result: parseChangelogInput("\u{1F600}".repeat(81), validBody), expectOk: true },
       { label: "20001-body", result: parseChangelogInput("T", "a".repeat(20001)), expectOk: false },
       { label: "20000-body", result: parseChangelogInput("T", "a".repeat(20000)), expectOk: true },
@@ -230,7 +207,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ baselines (before any write)
   baselinePublicChangelog = await prisma.publicChangelog.count();
   baselineAudit = await prisma.adminAuditLog.count();
   {
@@ -244,7 +220,6 @@ async function main(): Promise<void> {
   }
 
   try {
-    // ------------------------------------------------------------------ P4: create happy path
     const row4Title = "Probe A8d";
     const create4 = await createChangelogEntry(PROBE_ACTOR, row4Title, "<p>hello</p><script>bad()</script>");
     const row4 = await prisma.publicChangelog.findFirst({
@@ -281,7 +256,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P5: update + re-sanitize
     const prevSanitizedAt = row4?.sanitizedAt ?? null;
     const update5 = row4
       ? await updateChangelogEntry(PROBE_ACTOR, row4.id, "Probe A8d updated", "<em>new</em><img src=x>")
@@ -317,7 +291,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P6: publish toggle + D65 guard
     let publishOk = false;
     let publishMeasured = "no-row";
     let postToggle = row4 ? await prisma.publicChangelog.findUnique({ where: { id: row4.id } }) : null;
@@ -338,7 +311,6 @@ async function main(): Promise<void> {
         })
         .sort();
 
-      // D65 guard: a string "true" and a number 1 must NOT pass; row unchanged; no extra audit.
       const bad1 = await setChangelogPublished(PROBE_ACTOR, row4.id, "true");
       const bad2 = await setChangelogPublished(PROBE_ACTOR, row4.id, 1);
       postToggle = await prisma.publicChangelog.findUnique({ where: { id: row4.id } });
@@ -367,7 +339,6 @@ async function main(): Promise<void> {
       publishMeasured,
     );
 
-    // ------------------------------------------------------------------ P7: NOT_FOUND paths
     {
       const rowsBefore = await prisma.publicChangelog.count();
       const auditBefore = await prisma.adminAuditLog.count();
@@ -403,7 +374,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P8: delete + audit
     {
       const deletedId = row4?.id ?? "";
       const del8 = row4 ? await deleteChangelogEntry(PROBE_ACTOR, row4.id) : { ok: false as const, reason: "NOT_FOUND" as const };
@@ -427,7 +397,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P10: no HTML injection surface (static)
     {
       const tsx = [pageRaw, tableRaw, editorRaw, loadingRaw, errorRaw];
       const noDanger = tsx.every((text) => !(text ?? "").includes("dangerouslySetInnerHTML"));
@@ -446,9 +415,7 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P11: list ordering + shape
     {
-      // After P8 the table is back to empty; seed three rows with distinct explicit createdAt.
       const now = Date.now();
       const HOUR = 3_600_000;
       const seed = async (title: string, createdAt: Date): Promise<void> => {
@@ -501,7 +468,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P12: list cap honesty
     {
       const current = await prisma.publicChangelog.count();
       const toAdd = CHANGELOG_LIST_MAX + 1 - current;
@@ -530,7 +496,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P9: XSS end-to-end through CRUD
     {
       const scriptTitle = "<script>alert(1)</script>Probe";
       const create9 = await createChangelogEntry(
@@ -549,9 +514,6 @@ async function main(): Promise<void> {
           })
         : null;
       const after9 = asRecord(audit9?.afterJson ?? null);
-      // Body-scoped audit assertion: the title is stored verbatim (proven below) and is data,
-      // not HTML — so the "no <script / no javascript:" guarantee applies to the sanitized
-      // BODY in the audit snapshot, which is the security-relevant surface. See report.
       const bodyBlob = JSON.stringify({ before: null, afterBody: after9?.bodyHtml ?? null });
       const ok =
         create9.ok &&
@@ -568,7 +530,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P13: audit bounds + constants
     {
       const audits = await prisma.adminAuditLog.findMany({ where: { actorEmail: PROBE_EMAIL } });
       const boundsOk =
@@ -593,7 +554,6 @@ async function main(): Promise<void> {
       );
     }
 
-    // ------------------------------------------------------------------ P14: degraded list is honest (static)
     {
       const svcDegraded =
         svc.includes("degraded: true") &&
@@ -609,7 +569,6 @@ async function main(): Promise<void> {
       );
     }
   } finally {
-    // ------------------------------------------------------------------ P15: residue
     let p15Ok = false;
     let p15Measured = "error";
     try {
@@ -674,6 +633,5 @@ main().catch(async (error: unknown) => {
     await cleanup();
     await disconnectPrisma();
   } catch {
-    // best effort
   }
 });

@@ -1,6 +1,3 @@
-// Acceptance regression harness (ITEM 9). Runs under the react-server condition so the
-// `server-only` guards on rate-limit/read resolve to their no-op server entry, exactly as
-// the seed does. Not a source file: a throwaway artifact at the workspace root.
 import {
   getClientIp,
   getCountry,
@@ -33,7 +30,6 @@ import { disconnectRedis } from "@/lib/db/redis";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 let total = 0;
@@ -77,7 +73,6 @@ function throwsInvalid(label: string, fn: () => unknown): void {
 }
 
 function main(): void {
-  // ---- Group A: getCountry (13) ----
   eq('getCountry "T1"', getCountry(hs({ "cf-ipcountry": "T1" })), "T1");
   eq('getCountry "t1"', getCountry(hs({ "cf-ipcountry": "t1" })), "T1");
   eq('getCountry "T1X"', getCountry(hs({ "cf-ipcountry": "T1X" })), "");
@@ -92,7 +87,6 @@ function main(): void {
   eq('getCountry "1A" (digit)', getCountry(hs({ "cf-ipcountry": "1A" })), "");
   eq('getCountry "\\uff00" ligature', getCountry(hs({ "cf-ipcountry": "\uFB00" })), "");
 
-  // ---- Group B: getClientIp (10) ----
   eq("getClientIp x-client-ip only", getClientIp(hs({ "x-client-ip": "9.9.9.9" })), {
     ip: "",
     source: "none",
@@ -138,7 +132,6 @@ function main(): void {
     { ip: "", source: "none" },
   );
 
-  // ---- Group C: ipRateLimitKeyPart (14) ----
   eq(
     'ipRateLimitKeyPart "::ffff:0:0:203.0.113.7"',
     ipRateLimitKeyPart("::ffff:0:0:203.0.113.7"),
@@ -190,7 +183,6 @@ function main(): void {
   eq('ipRateLimitKeyPart "1.2.3.4:80" (port)', ipRateLimitKeyPart("1.2.3.4:80"), "");
   eq('ipRateLimitKeyPart "[::1]" (brackets)', ipRateLimitKeyPart("[::1]"), "");
 
-  // ---- Group D: isValidIp (9) ----
   truthy('isValidIp "203.0.113.7"', isValidIp("203.0.113.7"));
   eq('isValidIp "256.1.1.1"', isValidIp("256.1.1.1"), false);
   eq('isValidIp "01.2.3.4" (leading zero)', isValidIp("01.2.3.4"), false);
@@ -204,7 +196,6 @@ function main(): void {
     isValidIp("2001:0db8:0000:0000:0000:0000:0000:0001"),
   );
 
-  // ---- Group E: UA helpers (13) ----
   eq("parseUaBlocklist dedupe/lower", parseUaBlocklist("Curl, Wget ,curl"), [
     "curl",
     "wget",
@@ -225,7 +216,6 @@ function main(): void {
     hasFetchMetadata(hs({ "sec-fetch-mode": "navigate" })),
   );
 
-  // ---- Group F: url-hash (12) ----
   eq(
     "canonicalizeUrl default https port dropped + lowercase",
     canonicalizeUrl("HTTPS://Example.COM:443/A"),
@@ -262,7 +252,6 @@ function main(): void {
     true,
   );
 
-  // ---- Group G: registry (20) ----
   eq('settingDefault global_fallback_url', settingDefault("global_fallback_url"), "");
   eq('settingDefault interstitial_delay_ms', settingDefault("interstitial_delay_ms"), 1800);
   eq('settingDefault safe_mode_enabled', settingDefault("safe_mode_enabled"), false);
@@ -284,14 +273,9 @@ function main(): void {
   eq('isSettingKey unknown', isSettingKey("nope"), false);
   eq("SETTING_KEYS length", SETTING_KEYS.length, 15);
 
-  // ---- Group G+: safe-mode auto-expiry truth table (4) ----
-  // Replica of the route's read-side expression:
-  //   effective = enabled && (until === 0 || nowMs < until * 1000)
-  // (C5 keeps the change to exactly the 3 tracked files, so no exported helper — this
-  // replica is asserted to match the route's contract by construction.)
   const isSafeModeActive = (enabled: boolean, until: number, nowMs: number): boolean =>
     enabled && (until === 0 || nowMs < until * 1000);
-  const NOW = 1_700_000_000_000; // fixed nowMs
+  const NOW = 1_700_000_000_000;
   eq(
     "safe-mode expiry: enabled=true until=0 -> active",
     isSafeModeActive(true, 0, NOW),
@@ -313,18 +297,14 @@ function main(): void {
     false,
   );
 
-  // Groups H needs async Redis work.
 }
 
 async function mainAsync(): Promise<void> {
-  // ---- Group H: peekRateLimit boundary + diagnostics (5) ----
   const redis = getRedis();
-  // The client runs with enableOfflineQueue=false, so a command issued before "ready" is
-  // rejected rather than queued. Poll the socket status until it is ready (bounded).
   for (let i = 0; i < 100 && redis.status !== "ready"; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  await redis.ping(); // warm the socket so the peek below is not a cold-start rejection
+  await redis.ping();
 
   const keyPart = "reg92probe";
   const key = `rl:ip:min:${keyPart}`;

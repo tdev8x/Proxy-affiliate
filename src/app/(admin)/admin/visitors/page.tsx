@@ -16,23 +16,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/**
- * /admin/visitors — read-only browser over VisitorSession.
- *
- * (a) Auth is the (admin) layout's job (verifySessionCookie + cookie gate). This page
- *     deliberately does NOT read the session cookie or re-implement the gate.
- * (b) Explicit `select`, never the full row and never `include`: the object passed to the
- *     client table is serialised into the RSC flight payload, so only the six display fields
- *     are selected. The `clicks` relation is never touched.
- * (c) Mutable-anchor trade-off: the keyset anchor is `lastSeenAt`, which touchVisitorSession
- *     rewrites on every click. A visitor who clicks mid-pagination can therefore move across
- *     the anchor between two page fetches, so a row may be skipped or repeated for one
- *     paging walk. That is acceptable for a live admin browser (it is not an export): rows are
- *     never lost from the table itself, only from a single cursor walk.
- *
- * Pagination is keyset over (lastSeenAt DESC, id DESC): the cursor is an anchor into the
- * [lastSeenAt] index, not an offset. `take: limit + 1` fetches one extra row to answer hasNext.
- */
 export default async function VisitorsPage({
   searchParams,
 }: {
@@ -44,15 +27,8 @@ export default async function VisitorsPage({
   const cursor = query.cursor !== null ? decodeCursor(query.cursor) : null;
   const daysStart = new Date(Date.now() - query.days * DAY_MS);
 
-  // The only secondary index is [lastSeenAt], so the range filter is always present and is
-  // the base every query rides on.
   const baseWhere: Prisma.VisitorSessionWhereInput = { lastSeenAt: { gte: daysStart } };
 
-  // Direction. "Next" walks older rows via the lt keyset tuple. "Prev" must walk NEWER rows,
-  // so it carries nav=prev and uses the mirrored gt tuple — without that a first-row anchor
-  // would shift the window forward by one row instead of going back. nav is read straight
-  // from the raw params so it stays out of the VisitorsQuery contract (the parser ignores
-  // unknown params).
   const rawNav = params.nav;
   const goPrev = (Array.isArray(rawNav) ? rawNav[0] : rawNav) === "prev";
 
@@ -62,8 +38,6 @@ export default async function VisitorsPage({
     { id: "desc" },
   ];
   if (cursor !== null) {
-    // decodeCursor stores the anchor date under the generic `createdAt` field; here it is the
-    // lastSeenAt of the row the walk is anchored on.
     const anchorLastSeenAt = cursor.createdAt;
     if (goPrev) {
       where = {
@@ -75,7 +49,6 @@ export default async function VisitorsPage({
       };
       orderBy = [{ lastSeenAt: "asc" }, { id: "asc" }];
     } else {
-      // Keyset tuple for the next page: strictly "before" the anchor in (lastSeenAt, id) DESC.
       where = {
         ...baseWhere,
         OR: [
@@ -90,8 +63,6 @@ export default async function VisitorsPage({
   const [fetched, total] = await Promise.all([
     prisma.visitorSession.findMany({
       where,
-      // Explicit select of the six display fields only. Never `include`, never the clicks
-      // relation: everything selected is serialised into the RSC flight payload.
       select: {
         id: true,
         visitorKey: true,
@@ -103,8 +74,6 @@ export default async function VisitorsPage({
       orderBy,
       take: query.limit + 1,
     }),
-    // Total for the range ignoring the cursor: everything the current filters match, not just
-    // what remains after the anchor.
     prisma.visitorSession.count({ where: baseWhere }),
   ]);
 
@@ -118,15 +87,13 @@ export default async function VisitorsPage({
     hasPrev = false;
     rows = overflow ? fetched.slice(0, query.limit) : fetched;
   } else if (goPrev) {
-    // Ascending fetch: the row closest to the anchor comes first. Trim the extra NEWEST row
-    // (it proves a page further up exists) then reverse to the DESC display order.
     const trimmed = overflow ? fetched.slice(0, query.limit) : fetched;
     rows = [...trimmed].reverse();
-    hasPrev = overflow; // more, newer rows exist above this page
-    hasNext = true; // we arrived from a page below, so older rows always exist
+    hasPrev = overflow;
+    hasNext = true;
   } else {
     hasNext = overflow;
-    hasPrev = true; // any page reached by a next cursor has newer rows before it
+    hasPrev = true;
     rows = overflow ? fetched.slice(0, query.limit) : fetched;
   }
 

@@ -1,19 +1,5 @@
 import { z } from "zod";
 
-/**
- * Pure parser for the /admin/logs query string.
- *
- * One zod schema per field, each parsed with safeParse and a hard-coded fallback: bad input
- * never throws to the UI, it just falls back to a default. This module is imported by the
- * RSC page (server) and by the static probe (plain node via tsx), so it must stay free of
- * server-only / DB / next-headers imports.
- *
- * Rules that fall out of the ClickLog index table:
- * - days is restricted to 1 / 7 / 30 (a range filter always exists; [createdAt] index).
- * - country and reason only ever ride on the range filter — a lone country/reason filter
- *   without a createdAt range has no supporting index. Because days always has a value,
- *   this reduces to "they are always applied alongside the range", which the page honours.
- */
 
 export type LogStage = "REQUEST" | "LANDING_VIEW" | "REDIRECT";
 
@@ -48,7 +34,6 @@ export type LogsQuery = {
 
 type RawParams = Record<string, string | string[] | undefined>;
 
-/** Next serialises repeated params as arrays; a single value is the common case. */
 function firstValue(value: string | string[] | undefined): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   return raw === undefined || raw === "" ? undefined : raw;

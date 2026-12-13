@@ -1,40 +1,9 @@
-// GĐ-C3-AFF licence free-visit gate — permanent safety contract for the best-effort
-// licence-server visit stamp (markFreeVisit). Before this probe the batch had ZERO permanent
-// gates: its safety was shown once with a throwaway probe that no longer exists.
-//
-// Run: npx tsx --conditions=react-server log/_probe_lic_freevisit.ts
-//
-// ARCHITECTURE — orchestrator + self-spawned mode children.
-//   `src/lib/licence/free-visit.ts` reads getEnv() ONCE at module load, and getEnv()/loadEnv()
-//   cache for the process lifetime. ONE process can therefore exercise exactly ONE env mode.
-//   So this file has two roles selected by the LIC_PROBE_MODE marker:
-//     - orchestrator (marker absent): runs the 6 static checks, then spawns a child of ITSELF
-//       per mode with a mode-specific LIC_* env, parses each child's final
-//       `MODE=<mode> TOTAL=<n> FAILURES=<n>` line, and prints the summed total.
-//     - child (marker present): process.loadEnvFile() first, then applies the mode's LIC_*
-//       overrides/delete, THEN dynamically imports the module under test (never before). It
-//       prints `MODE=<mode> TOTAL=<n> FAILURES=<n>` as its last line.
-//   Every markFreeVisit call receives an injected fetchFn (canned Response / rejection): no
-//   real network I/O happens and the `example.invalid` host is never resolved. No child opens
-//   a Postgres or Redis connection (loadEnvFile only copies .env into process.env).
-//
-// Exactly 17 checks (P0–P16); TOTAL=17 FAILURES=0 is the expected result. Composition:
-//   6 static (P0–P5) + Mode A child (P6–P8 = 3) + Mode B child (P9–P12 = 4) + Mode C child
-//   (P13 = 1) + URL_BAD child (P14 = 1) + URL_LOCAL child (P15 = 1) + P16 (aggregated from the
-//   SECRET_BLANK and SECRET_SHORT children, ONE combined check) = 6+3+4+1+1+1+1 = 17.
-//
-// Falsifiability (binding): P6 fails if the no-op guard is removed; P9 fails if the secret
-// moves into the URL; P10 fails if the failure log carries the raw token.
-
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-// ---------------------------------------------------------------------------------------
-// Shared constants (both roles).
-// ---------------------------------------------------------------------------------------
-const TEST_SECRET = "probe-lic-secret-0123456789abcdef"; // 33 chars, >= 32, obviously fake
+const TEST_SECRET = "probe-lic-secret-0123456789abcdef";
 const TEST_URL = "https://lic.example.invalid";
 const VALID_TOKEN = "probe-lic-token.abc_123";
 const TOKEN_PREFIX_HEX_LENGTH = 8;
@@ -57,27 +26,24 @@ const ALL_MODES: readonly Mode[] = [
   "SECRET_SHORT",
 ];
 
-// Summed children map 1:1 to a gate check (A/B/C/URL_BAD/URL_LOCAL). SECRET_BLANK and
-// SECRET_SHORT are AGGREGATED into a single P16 check by the orchestrator (the prompt's
-// "two children, one combined check"), so their totals are not added to the running sum.
 const SUMMED_CHILDREN: readonly Mode[] = ["A", "B", "C", "URL_BAD", "URL_LOCAL"];
 
 function modeOverrides(mode: Mode): Record<string, string> {
   switch (mode) {
     case "A":
-      return {}; // both LIC keys deleted -> feature inert
+      return {};
     case "B":
       return { LIC_INTERNAL_SECRET: TEST_SECRET, LIC_INTERNAL_URL: TEST_URL };
     case "C":
-      return { LIC_INTERNAL_SECRET: TEST_SECRET }; // secret set, URL deleted
+      return { LIC_INTERNAL_SECRET: TEST_SECRET };
     case "URL_BAD":
-      return { LIC_INTERNAL_URL: "http://evil.example.com" }; // http on a non-local host
+      return { LIC_INTERNAL_URL: "http://evil.example.com" };
     case "URL_LOCAL":
-      return { LIC_INTERNAL_URL: "http://localhost:9999" }; // http dev exception
+      return { LIC_INTERNAL_URL: "http://localhost:9999" };
     case "SECRET_BLANK":
-      return { LIC_INTERNAL_SECRET: "" }; // blank -> undefined
+      return { LIC_INTERNAL_SECRET: "" };
     case "SECRET_SHORT":
-      return { LIC_INTERNAL_SECRET: "x".repeat(31) }; // 31 chars, below the 32 minimum
+      return { LIC_INTERNAL_SECRET: "x".repeat(31) };
   }
 }
 
@@ -85,9 +51,6 @@ function errMsg(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// ---------------------------------------------------------------------------------------
-// Dispatch: marker absent -> orchestrator; marker present -> child.
-// ---------------------------------------------------------------------------------------
 const MODE_MARKER = process.env.LIC_PROBE_MODE;
 
 if (MODE_MARKER === undefined) {
@@ -104,9 +67,6 @@ if (MODE_MARKER === undefined) {
   });
 }
 
-// =======================================================================================
-// ORCHESTRATOR
-// =======================================================================================
 async function runOrchestrator(): Promise<void> {
   let total = 0;
   let failures = 0;
@@ -121,13 +81,11 @@ async function runOrchestrator(): Promise<void> {
     return readFileSync(join(process.cwd(), relativePath), "utf8");
   }
 
-  // ---------------------------------------------------------------- static checks (P0–P5)
   const routeSource = readSource(ROUTE);
   const freeVisitSource = readSource(FREE_VISIT);
   const envSource = readSource(ENV_FILE);
   const envExampleSource = readSource(ENV_EXAMPLE);
 
-  // P0 — route imports markFreeVisit and reads the token via searchParams.get("t").
   {
     const hasImport = routeSource.includes(
       'import { markFreeVisit } from "@/lib/licence/free-visit"',
@@ -136,7 +94,6 @@ async function runOrchestrator(): Promise<void> {
     record(hasImport && readsToken, "(P0) route imports markFreeVisit + reads t via searchParams.get", `import=${hasImport} readsT=${readsToken}`);
   }
 
-  // P1 — detached call sits AFTER recordVisitorClick( and BEFORE the render comment.
   {
     const callAnchor = "void markFreeVisit(affiliateToken).catch(() => {})";
     const clickIdx = routeSource.indexOf("recordVisitorClick(");
@@ -146,7 +103,6 @@ async function runOrchestrator(): Promise<void> {
     record(ok, "(P1) detached void markFreeVisit after recordVisitorClick, before render", `clickIdx=${clickIdx} callIdx=${callIdx} renderIdx=${renderIdx}`);
   }
 
-  // P2 — URL template carries no secret/token; secret only in the header; timeout wired.
   {
     const urlTemplate = "`${baseUrl}/internal/free/visit`";
     const hasUrlTemplate = freeVisitSource.includes(urlTemplate);
@@ -160,8 +116,6 @@ async function runOrchestrator(): Promise<void> {
     record(hasUrlTemplate && urlClean && secretHeader && timeoutConst && abortWired, "(P2) url template clean; secret only in x-internal-secret header; 2500ms abort", `url=${hasUrlTemplate} clean=${urlClean} header=${secretHeader} timeout=${timeoutConst} abort=${abortWired}`);
   }
 
-  // P3 — failure log has exactly event/outcome/status/tokenPrefix; prefix is sha256[:8]; no
-  // console.log line interpolates the raw token or the secret value.
   {
     const failureObj = '{ event: "free-visit failed", outcome: "failed", status, tokenPrefix: prefix }';
     const hasFailureObj = freeVisitSource.includes(failureObj);
@@ -175,7 +129,6 @@ async function runOrchestrator(): Promise<void> {
     record(hasFailureObj && hasHash && hasSlice && prefixConst && noRawLeak, "(P3) failure log keys exact; tokenPrefix sha256[:8]; no raw token/secret in console.log", `obj=${hasFailureObj} hash=${hasHash} slice=${hasSlice} len=${prefixConst} noLeak=${noRawLeak}`);
   }
 
-  // P4 — both LIC keys optional behind blankToUndefined; URL refine; secret min 32.
   {
     const urlStart = envSource.indexOf("LIC_INTERNAL_URL:");
     const secretStart = envSource.indexOf("LIC_INTERNAL_SECRET:");
@@ -194,7 +147,6 @@ async function runOrchestrator(): Promise<void> {
     record(urlOptional && secretOptional && httpsOk && httpLocalhost && minConst && secretUsesMin, "(P4) LIC keys optional via blankToUndefined; https + http-localhost only; secret min 32", `urlOpt=${urlOptional} secOpt=${secretOptional} https=${httpsOk} httpLocal=${httpLocalhost} min=${minConst} secMin=${secretUsesMin}`);
   }
 
-  // P5 — .env.example declares both keys, secret empty; package.json unchanged (git numstat).
   {
     const hasUrl = envExampleSource.includes("LIC_INTERNAL_URL=https://lic.tdev.ovh");
     const hasEmptySecret = /^LIC_INTERNAL_SECRET=[ \t]*$/m.test(envExampleSource);
@@ -203,7 +155,6 @@ async function runOrchestrator(): Promise<void> {
     record(hasUrl && hasEmptySecret && pkgClean, "(P5) .env.example declares both keys, secret empty; git numstat package.json empty", `url=${hasUrl} emptySecret=${hasEmptySecret} pkgClean=${pkgClean}`);
   }
 
-  // ---------------------------------------------------------------- child modes
   const parsedByMode = new Map<Mode, { total: number; failures: number; status: number | null }>();
 
   for (const mode of ALL_MODES) {
@@ -224,8 +175,6 @@ async function runOrchestrator(): Promise<void> {
     console.log(`CHILD ${mode} TOTAL=${run.parsed.total} FAILURES=${run.parsed.failures}`);
   }
 
-  // Sum the 1:1 children (A/B/C/URL_BAD/URL_LOCAL). A nonzero exit with a claimed zero-failure
-  // TOTAL is still a failure (never a silent skip).
   for (const mode of SUMMED_CHILDREN) {
     const child = parsedByMode.get(mode);
     if (child === undefined) {
@@ -239,7 +188,6 @@ async function runOrchestrator(): Promise<void> {
     }
   }
 
-  // P16 — ONE combined check aggregated from the two fresh-process secret children.
   {
     const blank = parsedByMode.get("SECRET_BLANK");
     const short = parsedByMode.get("SECRET_SHORT");
@@ -260,7 +208,6 @@ async function runOrchestrator(): Promise<void> {
   }
 }
 
-/** Run `git <args>` from the repo root; returns trimmed stdout, or "" if git is unavailable. */
 function runGit(args: readonly string[]): string {
   const candidates = [
     process.env.GIT_EXE,
@@ -283,7 +230,6 @@ type ChildRun = {
   readonly stderr: string;
 };
 
-/** Spawn a child of THIS file for `mode` with a clean, mode-specific env; parse its verdict. */
 function runChildProcess(mode: Mode): ChildRun {
   const scriptPath = resolve(process.argv[1] ?? "log/_probe_lic_freevisit.ts");
 
@@ -304,7 +250,6 @@ function runChildProcess(mode: Mode): ChildRun {
   return { status: result.status, parsed: parseChildVerdict(stdout, mode), stdout, stderr };
 }
 
-/** Last `MODE=<mode> TOTAL=<n> FAILURES=<n>` line, or null. */
 function parseChildVerdict(
   stdout: string,
   mode: Mode,
@@ -317,9 +262,6 @@ function parseChildVerdict(
   return { total: Number(last[1]), failures: Number(last[2]) };
 }
 
-// =======================================================================================
-// CHILD
-// =======================================================================================
 type FetchCall = { readonly input: string; readonly init: RequestInit | undefined };
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type RecordFn = (ok: boolean, label: string, measured: string) => void;
@@ -342,14 +284,11 @@ function createRecorder(handler: (call: FetchCall) => Response | Promise<Respons
 }
 
 async function runChild(mode: Mode): Promise<void> {
-  // (1) load .env into process.env first (no DB/Redis connection is opened by this).
   try {
     process.loadEnvFile();
   } catch {
-    // env already present / no .env file — the required keys are assumed present in process.env
   }
 
-  // (2) Apply THIS mode's LIC_* overrides/delete BEFORE any module under test is imported.
   delete process.env.LIC_INTERNAL_URL;
   delete process.env.LIC_INTERNAL_SECRET;
   const overrides = modeOverrides(mode);
@@ -357,7 +296,6 @@ async function runChild(mode: Mode): Promise<void> {
     process.env[key] = overrides[key] ?? "";
   }
 
-  // (3) Capture the module's structured log lines by swapping console.log; restore in finally.
   const originalLog = console.log;
   const captured: string[] = [];
   console.log = ((...args: unknown[]) => {
@@ -410,18 +348,15 @@ async function runChild(mode: Mode): Promise<void> {
   }
 }
 
-// Mode A — secret unset: the feature is inert.
 async function runModeA(record: RecordFn, captured: string[]): Promise<void> {
   const { markFreeVisit } = await import("@/lib/licence/free-visit");
 
-  // P6 — valid token resolves "skipped" with ZERO fetches (fails if the no-op guard is removed).
   {
     const rec = createRecorder(() => new Response(null, { status: 200 }));
     const result = await markFreeVisit(VALID_TOKEN, rec.fetchFn);
     record(result === "skipped" && rec.calls.length === 0, "(P6) secret unset: valid token -> skipped, 0 fetches", `result=${result} fetches=${rec.calls.length}`);
   }
 
-  // P7 — null / undefined / "" each skipped with 0 fetches.
   {
     const rec = createRecorder(() => new Response(null, { status: 200 }));
     const rNull = await markFreeVisit(null, rec.fetchFn);
@@ -431,7 +366,6 @@ async function runModeA(record: RecordFn, captured: string[]): Promise<void> {
     record(ok, "(P7) null/undefined/empty -> skipped, 0 fetches", `null=${rNull} undefined=${rUndef} empty=${rEmpty} fetches=${rec.calls.length}`);
   }
 
-  // P8 — the disabled log appears EXACTLY once and parses to the documented shape.
   {
     const disabledLines = captured.filter((line) => line.includes("free-visit disabled"));
     let parsed: { event?: unknown; reason?: unknown } | null = null;
@@ -449,12 +383,10 @@ async function runModeA(record: RecordFn, captured: string[]): Promise<void> {
   }
 }
 
-// Mode B — secret + URL set: full request contract, injected fetch.
 async function runModeB(record: RecordFn, captured: string[]): Promise<void> {
   const { markFreeVisit } = await import("@/lib/licence/free-visit");
   const prefix = expectedPrefix(VALID_TOKEN);
 
-  // P9 — canned 200 -> "ok", exactly one correctly-shaped POST (fails if secret moves to URL).
   {
     const rec = createRecorder(() => new Response(null, { status: 200 }));
     const result = await markFreeVisit(VALID_TOKEN, rec.fetchFn);
@@ -481,8 +413,6 @@ async function runModeB(record: RecordFn, captured: string[]): Promise<void> {
     record(ok, "(P9) 200 -> ok; POST url/header/body/signal exact; secret absent from url", `result=${result} fetches=${rec.calls.length} input=${call?.input ?? "none"} method=${call?.init?.method ?? "none"} secretHeader=${headers["x-internal-secret"] === TEST_SECRET} body=${String(bodyToken)} signal=${call?.init?.signal !== undefined}`);
   }
 
-  // P10 — canned 503 -> "failed"; one failure log with status 503 + independent sha256[:8];
-  // the captured output leaks neither the token nor the secret (fails if the log carries token).
   {
     captured.length = 0;
     const rec = createRecorder(() => new Response(null, { status: 503 }));
@@ -514,7 +444,6 @@ async function runModeB(record: RecordFn, captured: string[]): Promise<void> {
     record(ok, "(P10) 503 -> failed; one log status=503 prefix=sha256[:8]; no token/secret leak", `threw=${threw} result=${result} lines=${failureLines.length} status=${String(parsed?.status)} prefixMatch=${parsed?.tokenPrefix === prefix} leaks=${joined.includes(VALID_TOKEN) || joined.includes(TEST_SECRET)}`);
   }
 
-  // P11 — fetch rejects with code ECONNREFUSED -> "failed", never throws; log carries code + prefix.
   {
     captured.length = 0;
     const rec = createRecorder(() => {
@@ -547,7 +476,6 @@ async function runModeB(record: RecordFn, captured: string[]): Promise<void> {
     record(ok, "(P11) ECONNREFUSED -> failed (no throw); log carries code + sha256[:8]", `threw=${threw} result=${result} lines=${failureLines.length} status=${String(parsed?.status)} prefixMatch=${parsed?.tokenPrefix === prefix}`);
   }
 
-  // P12 — invalid token shapes each resolve "skipped" with 0 fetches.
   {
     const rec = createRecorder(() => new Response(null, { status: 200 }));
     const shapes = ["has space", "a".repeat(1025), "tiếng-việt", "a/b"];
@@ -560,11 +488,9 @@ async function runModeB(record: RecordFn, captured: string[]): Promise<void> {
   }
 }
 
-// Mode C — secret set, URL unset: a config gap stays silent per request.
 async function runModeC(record: RecordFn, captured: string[]): Promise<void> {
   const { markFreeVisit } = await import("@/lib/licence/free-visit");
 
-  // P13 — valid token -> skipped, 0 fetches, ZERO failure logs (silent config gap).
   {
     captured.length = 0;
     const rec = createRecorder(() => new Response(null, { status: 200 }));
@@ -575,7 +501,6 @@ async function runModeC(record: RecordFn, captured: string[]): Promise<void> {
   }
 }
 
-// Env-validation children — each runs in a fresh process because loadEnv() caches.
 async function runEnvUrlBad(record: RecordFn): Promise<void> {
   const envMod = await import("@/lib/config/env");
   let threw = false;

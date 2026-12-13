@@ -1,14 +1,6 @@
-// D3.2a — kill-switch proof, TOKEN phase (INTERSTITIAL_RENDER_MODE="token").
-//
-// The env layer memoises on the first getEnv() call, so this must be a separate process
-// from _probe_d32a_direct.ts: the switch is set below, before the route/env modules are
-// imported, which is exactly the "set in process.env before the first getEnv()" condition.
-//
-// Run: npx tsx --conditions=react-server log/_probe_d32a_token.ts
 try {
   process.loadEnvFile();
 } catch {
-  /* env already present */
 }
 process.env.INTERSTITIAL_RENDER_MODE = "token";
 
@@ -20,9 +12,6 @@ import {
   visitorKeyFromSetCookie,
 } from "./_probe_support";
 
-// Dedicated probe campaign, never "demo". Two token-mode requests (ipA and ipB) each mint a
-// VisitorSession; the probe deletes its ClickLog rows by ipHash itself, so cleanup captures
-// the implied visitorKeys from each Set-Cookie to remove those sessions exactly.
 const SLUG = "probe-d32a-token";
 
 let total = 0;
@@ -84,9 +73,6 @@ async function main(): Promise<void> {
   const visitorKeys: string[] = [];
   try {
 
-  // ------------------------------------------------------------------
-  // 3, 4, 5, 6 — one token-mode request, then inspect what it served and wrote
-  // ------------------------------------------------------------------
   const ipA = "198.51.100.241";
   const ipHashA = hashIp(ipA);
   const ctx: RouteContext = { params: Promise.resolve({ slug: SLUG }) };
@@ -109,21 +95,18 @@ async function main(): Promise<void> {
   const destinationA = linkA?.destinationUrl ?? "";
   const originA = destinationA.length > 0 ? new URL(destinationA).origin : "";
 
-  // 3 — no destination, not even the merchant origin, anywhere in the token document.
   check(
     "3 token body has zero merchant-origin and zero destinationUrl occurrences",
     originA.length > 0 && !bodyA.includes(originA) && !bodyA.includes(destinationA),
     `origin=${originA} originHits=${bodyA.includes(originA)} destinationHits=${bodyA.includes(destinationA)}`,
   );
 
-  // 4 — the document carries the claim path and the manual fallback button.
   check(
     "4 token body has /api/claim and a <button",
     bodyA.includes("/api/claim") && bodyA.includes("<button"),
     `hasClaim=${bodyA.includes("/api/claim")} hasButton=${bodyA.includes("<button")}`,
   );
 
-  // 5 — the destination is not hidden in markup either: strip every <script> block first.
   const markupOnly = stripScripts(bodyA);
   check(
     "5 script-stripped token body still has zero merchant URLs",
@@ -134,16 +117,12 @@ async function main(): Promise<void> {
     `markupLength=${markupOnly.length} originHits=${markupOnly.includes(originA)} destinationHits=${markupOnly.includes(destinationA)}`,
   );
 
-  // 6 — bookkeeping is unchanged by the mint: exactly one ClickLog row for the request.
   check(
     "6 token-mode request writes exactly 1 ClickLog row",
     responseA.status === 200 && rowsA.length === 1,
     `status=${responseA.status} clickLogRows=${rowsA.length} linkId=${linkIdA ?? "none"}`,
   );
 
-  // ------------------------------------------------------------------
-  // 7 — a rejected single-use marker (stored:false) falls through to direct
-  // ------------------------------------------------------------------
   const ipB = "198.51.100.242";
   const ipHashB = hashIp(ipB);
   await prisma.clickLog.deleteMany({ where: { ipHash: ipHashB } });
@@ -195,9 +174,6 @@ async function main(): Promise<void> {
     `status=${patchedResponse?.status ?? "none"} bytes=${patchedBody.length} expectedBytes=${expectedDirect.length} identical=${patchedBody === expectedDirect} hasMerchant=${MERCHANT_PATTERN.test(patchedBody)}`,
   );
 
-  // ------------------------------------------------------------------
-  // 8 — mint/verify round trip: the served token is single-use
-  // ------------------------------------------------------------------
   const minted = await mintLinkToken(linkIdA ?? "probe-link", "probe-visitor-key", 90);
   const first = await verifyLinkToken(minted.token, "probe-visitor-key");
   const second = await verifyLinkToken(minted.token, "probe-visitor-key");

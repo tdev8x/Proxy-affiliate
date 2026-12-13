@@ -53,9 +53,6 @@ model AdminUser {
   isActive         Boolean   @default(true)
   failedLoginCount Int       @default(0)
   lockedUntil      DateTime?
-  // Panic-logout generation. Logout bumps it by 1; a cookie whose ver is behind this
-  // value is revoked. Lives in Postgres, NOT Redis: Redis runs allkeys-lru, so a
-  // TTL-less generation key could be evicted and a revoked cookie would resurrect.
   sessionGeneration Int @default(0)
   lastLoginAt      DateTime?
   createdAt        DateTime  @default(now())
@@ -68,11 +65,11 @@ model AdminUser {
 
 model Campaign {
   id            String          @id @default(cuid())
-  slug          String          @unique // public route key, /r/[slug]; lowercase a-z0-9- only
+  slug          String          @unique
   name          String
   isActive      Boolean         @default(true)
-  startAt       DateTime? // null = no lower bound
-  endAt         DateTime? // null = no upper bound
+  startAt       DateTime?
+  endAt         DateTime?
   timezone      String          @default("Asia/Ho_Chi_Minh")
   fallbackUrl   String?
   preferredTags String[]        @default([])
@@ -91,14 +88,14 @@ model AffiliateLink {
   campaign       Campaign     @relation(fields: [campaignId], references: [id], onDelete: Restrict)
   label          String
   destinationUrl String       @db.Text
-  urlHash        String // sha256 hex of destinationUrl; keeps the unique index small
+  urlHash        String
   provider       ProviderType @default(OTHER)
-  countryCode    String?      @db.VarChar(2) // ISO 3166-1 alpha-2, null for a global link
-  weight         Int          @default(100) // integer weight >= 0, enforced in app layer
+  countryCode    String?      @db.VarChar(2)
+  weight         Int          @default(100)
   isActive       Boolean      @default(true)
   role           LinkRole     @default(DEAL)
   tags           String[]     @default([])
-  archivedAt     DateTime? // soft delete; hard delete forbidden
+  archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   clicks         ClickLog[]
@@ -112,7 +109,7 @@ model AffiliateLink {
 
 model VisitorSession {
   id            String     @id @default(cuid())
-  visitorKey    String     @unique // HMAC-SHA256, never the raw cookie value; recentLinkIds is most-recent-first capped to VISITOR_DEDUP_SIZE
+  visitorKey    String     @unique
   recentLinkIds String[]   @default([])
   firstSeenAt   DateTime   @default(now())
   lastSeenAt    DateTime   @default(now())
@@ -135,7 +132,7 @@ model ClickLog {
   rejectReason     RejectReason    @default(NONE)
   platform         ProviderType?
   linkRole         LinkRole?
-  ipHash           String // hashed IP, never the raw IP address
+  ipHash           String
   userAgentHash    String?
   countryCode      String?
   createdAt        DateTime        @default(now())

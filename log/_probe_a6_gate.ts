@@ -1,27 +1,3 @@
-// A6 gate — /admin/settings maintenance library (DECISION-E window + preview/apply + cache
-// sync). Real-DB inject -> preview -> apply -> restore cycle, plus static assertions on the
-// three new source files. Creates its own probe campaign/link/ClickLog/DailyStat rows and
-// restores the baseline (ClickLog=0 / VisitorSession=0 / DailyStat=0 / Campaign=1 /
-// AffiliateLink=10 / rl:rej:* 0 / cfgver:counter = original).
-//
-// Run: npx.cmd tsx --conditions=react-server log/_probe_a6_gate.ts
-//
-// Exactly 12 checks; TOTAL=12/FAILURES=0 is the expected result.
-//
-// D57 DEFECT GUARD: the probe days are NOT the real "today", so a real rl:rej:* /
-// rl:ip:day:* key can never collide with the probe's days.
-//   NOW        = 2026-06-15T10:00Z
-//   DAY_FRESH  = 2026-04-20  (overdue, NEVER rolled up -> the "never rolled up" subject)
-//   DAY_ROLLED = 2026-04-11  (overdue, pre-seeded DailyStat -> the "already rolled up" subject)
-//   DAY_RECENT = 2026-06-14  (inside the 30-day window -> must be KEPT)
-//   DAY_SELFTEST = 2026-04-21 (overdue, used only by the (A10) planRetention self-test)
-//
-// D60 GATE STAGING: DAY_ROLLED (2026-04-11) is OLDER than DAY_FRESH (2026-04-20). To let
-// (A2) observe "fromDay = the oldest CLICK day" on a never-rolled-up day, the DAY_ROLLED
-// ClickLog rows are created AFTER (A3); from (A4) on, both days carry rows. Pre-seeding only
-// DAY_ROLLED (never DAY_FRESH) is the whole point: the old probe seeded DAY_OLD and thereby
-// masked D60.
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -51,7 +27,6 @@ import { SETTING_KEYS } from "@/lib/settings/registry";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const MS_PER_DAY = 86_400_000;
@@ -165,10 +140,6 @@ async function setupProbe(): Promise<{ campaignId: string; linkId: string }> {
       tags: [],
     },
   });
-  // Pre-existing rollup evidence for DAY_ROLLED ONLY. DAY_FRESH must have NO DailyStat row:
-  // that seed was the D60 mask. With DAY_ROLLED already in rolledUpDays, a preview that
-  // forgets the rollupPlan.days union still classifies DAY_ROLLED as a candidate, so the
-  // defect only shows up on DAY_FRESH.
   await prisma.dailyStat.create({
     data: { id: dailyStatId(DAY_ROLLED, link.id), day: dayStart(DAY_ROLLED), validClicks: 1 },
   });
@@ -199,12 +170,6 @@ async function createClick(input: {
   });
 }
 
-/**
- * Removes everything this probe could have created, in a fixed order: campaign-scoped
- * ClickLog -> AffiliateLink -> Campaign -> DailyStat ids ds:<day>:* for the three probe days
- * -> the probe-day reject keys -> restore the settings key + cfgver:counter. It NEVER touches
- * rl:ip:day:* / rl:ip:min:* / tok:* of real days (that is D57/D58's fault, not repeated here).
- */
 async function cleanupProbe(args: {
   cfgverOriginal: string | null;
   settingsOriginal: string | null;
@@ -253,9 +218,6 @@ async function main(): Promise<void> {
   const settingsKey = `${REDIS_KEY_PREFIX_SETTING}${SETTING_KEYS[0]}`;
   const settingsOriginal = await redis.get(settingsKey);
 
-  // ---------------------------------------------------------------- PRECONDITION
-  // The probe must never act on somebody else's data. If the baseline is dirty, print the
-  // measured values and abort WITHOUT touching anything.
   const preClicks = await prisma.clickLog.count();
   const preVisitors = await prisma.visitorSession.count();
   const preDaily = await prisma.dailyStat.count();
@@ -275,7 +237,6 @@ async function main(): Promise<void> {
   }
 
   try {
-    // -------------------------------------------------------------- (A1) pure window
     const withOld = assembleMaintenanceWindow({
       now: NOW,
       retentionDays: 30,
@@ -296,9 +257,6 @@ async function main(): Promise<void> {
       `oldFrom=${withOld.fromDay} oldTo=${withOld.toDay} truncated=${withOld.truncated} nullFrom=${withNull.fromDay} nullTo=${withNull.toDay}`,
     );
 
-    // -------------------------------------------------------------- (A2) DECISION-E
-    // Seed + 3 clicks on DAY_FRESH ONLY. DAY_ROLLED has its DailyStat seed but no ClickLog
-    // yet, so DAY_FRESH is genuinely the OLDEST ClickLog day at this measurement instant.
     const setup = await setupProbe();
     for (let i = 0; i < 3; i += 1) {
       await createClick({
@@ -316,7 +274,6 @@ async function main(): Promise<void> {
       `fromDay=${previewBeforeRolledClicks.window.fromDay} expectedFrom=${DAY_FRESH} cutoffDay=${previewBeforeRolledClicks.window.cutoffDay}`,
     );
 
-    // -------------------------------------------------------------- (A3) preview writes nothing
     const before = {
       clicks: await prisma.clickLog.count(),
       visitors: await prisma.visitorSession.count(),
@@ -339,9 +296,6 @@ async function main(): Promise<void> {
       `clicks=${before.clicks}/${after.clicks} visitors=${before.visitors}/${after.visitors} daily=${before.daily}/${after.daily} dbsize=${before.dbsize}/${after.dbsize}`,
     );
 
-    // Staging for D60: NOW add the 2 DAY_ROLLED ClickLog rows (DAY_ROLLED = 2026-04-11 is
-    // OLDER than DAY_FRESH, so it must not exist during (A2)). From here both old days carry
-    // rows and the preview under test is the one (A4)/(A11)/(A12) consume.
     for (let i = 0; i < 2; i += 1) {
       await createClick({
         campaignId: setup.campaignId,
@@ -353,7 +307,6 @@ async function main(): Promise<void> {
 
     const preview = await previewMaintenance(NOW);
 
-    // -------------------------------------------------------------- (A4) honest counts
     const directFresh = await countClicksOnDay(DAY_FRESH);
     const directRolled = await countClicksOnDay(DAY_ROLLED);
     record(
@@ -364,9 +317,6 @@ async function main(): Promise<void> {
       `preview=${preview.retention.candidateClicks} fresh=${directFresh} rolled=${directRolled} sum=${directFresh + directRolled}`,
     );
 
-    // -------------------------------------------------------------- (A11) THE D60 LOCK
-    // A never-rolled-up overdue day MUST be a candidate, not a skip. This fails on the
-    // pre-fix code because rolledUpDays was DailyStat-only. Do NOT weaken it.
     record(
       preview.retention.candidateDays.includes(DAY_FRESH) &&
         !preview.retention.skippedOldDays.includes(DAY_FRESH) &&
@@ -375,8 +325,6 @@ async function main(): Promise<void> {
       `candidates=${preview.retention.candidateDays.join(",")} skipped=${preview.retention.skippedOldDays.join(",")} deleteDays=${preview.retention.deleteDays.join(",")}`,
     );
 
-    // -------------------------------------------------------------- (A12) THE PARITY LOCK
-    // Snapshot the preview's destructive plan, then apply ONCE with the same NOW and compare.
     const previewDeleteDays = [...preview.retention.deleteDays];
     const previewCandidateClicks = preview.retention.candidateClicks;
     const applied = await applyMaintenance(NOW);
@@ -389,7 +337,6 @@ async function main(): Promise<void> {
       `previewDeleteDays=${previewDeleteDays.join(",")} applyDeletedDays=${applied.retentionDeletedDays.join(",")} previewClicks=${previewCandidateClicks} applyClicks=${applied.retentionDeletedClicks} unannouncedDeletes=${unannouncedDeletes} orphanClicksReported=${preview.rollup.orphanClicks}`,
     );
 
-    // -------------------------------------------------------------- (A5) ordering proof
     const freshLeft = await countClicksOnDay(DAY_FRESH);
     const rolledLeft = await countClicksOnDay(DAY_ROLLED);
     const freshDaily = await countDailyOnDay(DAY_FRESH);
@@ -400,7 +347,6 @@ async function main(): Promise<void> {
       `freshClicks=${freshLeft} rolledClicks=${rolledLeft} freshDaily=${freshDaily} rolledDaily=${rolledDaily}`,
     );
 
-    // -------------------------------------------------------------- (A6) in-window day kept
     for (let i = 0; i < 2; i += 1) {
       await createClick({
         campaignId: setup.campaignId,
@@ -420,7 +366,6 @@ async function main(): Promise<void> {
       `clicksLeft=${recentLeft} daily=${recentDaily} deletedDays=${appliedRecent.retentionDeletedDays.join(",")}`,
     );
 
-    // -------------------------------------------------------------- (A7) idempotent
     const snapshotStats = async (): Promise<string> => {
       const rows = await prisma.dailyStat.findMany({
         orderBy: { id: "asc" },
@@ -444,7 +389,6 @@ async function main(): Promise<void> {
       `rows=${JSON.parse(statsAfterThird).length} identical=${statsBeforeThird === statsAfterThird}`,
     );
 
-    // -------------------------------------------------------------- (A8) syncSettingsCache
     await redis.del(settingsKey);
     const keyAbsentBefore = (await redis.get(settingsKey)) === null;
     const cfgverBefore = Number.parseInt((await redis.get(REDIS_KEY_VERSION_COUNTER)) ?? "0", 10);
@@ -460,7 +404,6 @@ async function main(): Promise<void> {
       `absentBefore=${keyAbsentBefore} absentAfter=${keyAbsentAfter} cfgver=${cfgverBefore}->${cfgverAfter} keys=${sync.keysInvalidated}/${SETTING_KEYS.length}`,
     );
 
-    // -------------------------------------------------------------- (A9) sync touches nothing else
     const beforeSync = {
       reject: await scanCount(`${REDIS_KEY_PREFIX_REJECT_COUNTER}*`),
       ipMin: await scanCount(`${REDIS_KEY_PREFIX_RATE_IP_MIN}*`),
@@ -486,8 +429,6 @@ async function main(): Promise<void> {
       `rej=${beforeSync.reject}/${afterSync.reject} ipMin=${beforeSync.ipMin}/${afterSync.ipMin} ipDay=${beforeSync.ipDay}/${afterSync.ipDay} clicks=${beforeSync.clicks}/${afterSync.clicks} daily=${beforeSync.daily}/${afterSync.daily}`,
     );
 
-    // -------------------------------------------------------------- (A10) self-test + statics
-    // The skippedOldDays signal the UI surfaces must actually fire, not always render empty.
     await createClick({
       campaignId: setup.campaignId,
       linkId: setup.linkId,
@@ -544,7 +485,6 @@ async function main(): Promise<void> {
     try {
       await cleanupProbe({ cfgverOriginal, settingsOriginal });
     } catch {
-      // best effort; a cleanup failure shows up in the measured baseline line below.
     }
 
     const line = {

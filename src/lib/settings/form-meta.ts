@@ -1,14 +1,5 @@
 import type { SettingKey } from "@/lib/settings/keys";
 
-/**
- * Client-safe form metadata for the 15 settings keys.
- *
- * This module is imported by a Client Component, so it must never pull in server-only code:
- * no `server-only`, no value import of registry.ts, no zod runtime. The only settings import is
- * the erased `import type { SettingKey }`. The duplication of the 15-key list is deliberate —
- * the registry is the server authority and this is the UI view of it — and is locked by the
- * `_probe_a6b2_form` gate (set equality + bounds equality via parseStored).
- */
 
 export type SettingFieldKind = "boolean" | "number" | "text" | "textarea" | "select";
 
@@ -59,11 +50,6 @@ export const SETTING_GROUPS: readonly {
   },
 ];
 
-/**
- * Save order. The form saves dirty keys sequentially in this order so cfgver:counter and the
- * audit trail advance in the same order the registry declares. Kept in sync with SETTING_KEYS
- * by the gate (an explicit list, not object insertion order).
- */
 export const SETTING_FORM_KEY_ORDER: readonly SettingKey[] = [
   "safe_mode_enabled",
   "safe_mode_html",
@@ -83,7 +69,6 @@ export const SETTING_FORM_KEY_ORDER: readonly SettingKey[] = [
 ];
 
 export const SETTING_FORM_META: Readonly<Record<SettingKey, SettingFieldMeta>> = {
-  // --- safe-mode ---------------------------------------------------------------
   safe_mode_enabled: {
     kind: "boolean",
     label: "Bật chế độ an toàn",
@@ -109,7 +94,6 @@ export const SETTING_FORM_META: Readonly<Record<SettingKey, SettingFieldMeta>> =
     htmlVerbatim: true,
   },
 
-  // --- interstitial ------------------------------------------------------------
   interstitial_copy: {
     kind: "textarea",
     label: "Nội dung trang chuyển tiếp",
@@ -134,7 +118,6 @@ export const SETTING_FORM_META: Readonly<Record<SettingKey, SettingFieldMeta>> =
     max: 300,
   },
 
-  // --- traffic -----------------------------------------------------------------
   ip_rate_limit_min: {
     kind: "number",
     label: "Giới hạn mỗi phút (theo IP)",
@@ -167,7 +150,6 @@ export const SETTING_FORM_META: Readonly<Record<SettingKey, SettingFieldMeta>> =
     rows: 6,
   },
 
-  // --- bridge ------------------------------------------------------------------
   link_token_ttl_s: {
     kind: "number",
     label: "Thời hạn token liên kết (giây)",
@@ -191,7 +173,6 @@ export const SETTING_FORM_META: Readonly<Record<SettingKey, SettingFieldMeta>> =
     group: "bridge",
   },
 
-  // --- rotator -----------------------------------------------------------------
   geo_routing_mode: {
     kind: "select",
     label: "Chế độ định tuyến địa lý",

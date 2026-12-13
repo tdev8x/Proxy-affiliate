@@ -19,8 +19,8 @@ export interface ChangelogEditorProps {
   readonly onSaved: () => void;
 }
 
-const TITLE_MAX = 160; // code points, matches the server's VarChar(160) rule
-const BODY_MAX = 20_000; // UTF-16 units of raw input, matches the product cap
+const TITLE_MAX = 160;
+const BODY_MAX = 20_000;
 
 const PREVIEW_CAPTION = "Xem trước dạng văn bản — HTML sẽ được làm sạch khi lưu.";
 const STORED_CAPTION = "Nội dung đã lưu (đã làm sạch) — hiển thị dạng văn bản.";
@@ -81,7 +81,6 @@ export function ChangelogEditor({ open, row, onClose, onSaved }: ChangelogEditor
         });
         onSaved();
       } else {
-        // Constant Vietnamese string from the action — never a raw error/message.
         toast({ kind: "error", message: result.error });
       }
     } catch {

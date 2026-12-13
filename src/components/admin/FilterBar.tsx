@@ -38,10 +38,6 @@ export function FilterBar({ campaigns, current }: FilterBarProps) {
     if (next.q !== null) params.set("q", next.q);
     params.set("limit", String(next.limit));
 
-    // INVARIANT: the cursor is deliberately NEVER copied into the new URL. A cursor is a
-    // (createdAt, id) anchor computed under filter A; replaying it under filter B seeks
-    // into a different result set and would skip or duplicate rows. Every filter change
-    // therefore restarts from the first page.
     router.push(`/admin/logs?${params.toString()}`);
   }
 

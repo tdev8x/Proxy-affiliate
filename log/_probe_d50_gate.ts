@@ -1,13 +1,3 @@
-// D50 gate — ClickLog retention. Pure-function edge cases (P1-P5) plus a real-DB
-// inject -> detect -> apply -> restore cycle (P6-P10). It creates its own probe campaign,
-// link, DailyStat rows, ClickLog rows and rl:rej:* keys, and removes ALL of them in finally
-// so the baseline returns to ClickLog=0 / VisitorSession=0 / DailyStat=0 (D59 baseline).
-//
-// Run: npx.cmd tsx --conditions=react-server log/_probe_d50_gate.ts
-//
-// Exactly 10 checks; TOTAL=10/FAILURES=0 is the expected result. `now` and retentionDays are
-// fixed so the probe is deterministic; every day key is DERIVED from computeCutoff, never
-// hardcoded, so the probe cannot merely echo the implementation.
 import { disconnectPrisma, getPrisma } from "@/lib/db/prisma";
 import { getRedis, disconnectRedis } from "@/lib/db/redis";
 import {
@@ -24,7 +14,6 @@ import type { CountableRejectReason } from "@/lib/anti-spam/reject-counter";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const MS_PER_DAY = 86_400_000;
@@ -47,12 +36,11 @@ function record(ok: boolean, label: string, measured: string): void {
   console.log(`${ok ? "PASS" : "FAIL"}  ${label}  [${measured}]`);
 }
 
-// Derived day keys (never hardcoded expectations).
 const cutoff = computeCutoff(NOW, RETENTION_DAYS);
-const KEPT_DAY = cutoff.cutoffDay; // exactly retentionDays ago -> NOT eligible (kept)
-const CANDIDATE_DAY = dayKeyOf(new Date(cutoff.cutoffMs - MS_PER_DAY)); // 1 day older -> eligible
-const SKIPPED_DAY = dayKeyOf(new Date(cutoff.cutoffMs - 2 * MS_PER_DAY)); // older, never rolled up
-const SELF_DAY = dayKeyOf(new Date(cutoff.cutoffMs - 10 * MS_PER_DAY)); // fresh self-test day
+const KEPT_DAY = cutoff.cutoffDay;
+const CANDIDATE_DAY = dayKeyOf(new Date(cutoff.cutoffMs - MS_PER_DAY));
+const SKIPPED_DAY = dayKeyOf(new Date(cutoff.cutoffMs - 2 * MS_PER_DAY));
+const SELF_DAY = dayKeyOf(new Date(cutoff.cutoffMs - 10 * MS_PER_DAY));
 
 function dayStart(day: string): Date {
   return new Date(dayKeyToUtcMs(day));
@@ -80,10 +68,6 @@ async function redisHas(key: string): Promise<boolean> {
   return (await getRedis().get(key)) !== null;
 }
 
-/**
- * ioredis here runs with enableOfflineQueue=false: the first command before "ready" is
- * REJECTED, not queued. Wait for the connection before the probe touches Redis.
- */
 async function waitForRedisReady(): Promise<void> {
   const redis = getRedis();
   if (redis.status === "ready") {
@@ -119,10 +103,6 @@ async function clearRejectKeys(day: string): Promise<void> {
 
 const probeDays = [CANDIDATE_DAY, KEPT_DAY, SELF_DAY, SKIPPED_DAY];
 
-/**
- * Removes every row/key this probe could have created. Idempotent; safe to call on a clean
- * DB. Runs both before setup (clears stale leftovers from a crashed run) and in finally.
- */
 async function cleanupProbe(): Promise<void> {
   const prisma = getPrisma();
   const existing = await prisma.campaign.findUnique({ where: { slug: SLUG } });
@@ -131,7 +111,6 @@ async function cleanupProbe(): Promise<void> {
     await prisma.affiliateLink.deleteMany({ where: { campaignId: existing.id } });
     await prisma.campaign.deleteMany({ where: { id: existing.id } });
   }
-  // DailyStat is date-keyed; delete only the probe's own days.
   await prisma.dailyStat.deleteMany({
     where: { day: { in: probeDays.map((day) => dayStart(day)) } },
   });
@@ -169,7 +148,6 @@ async function mainSetup(): Promise<{ campaignId: string; linkId: string }> {
     },
   });
 
-  // DailyStat for the candidate and the kept day (the "has been rolled up" evidence).
   await prisma.dailyStat.create({
     data: { id: `ds:${CANDIDATE_DAY}:probe`, day: dayStart(CANDIDATE_DAY), validClicks: 1 },
   });
@@ -177,7 +155,6 @@ async function mainSetup(): Promise<{ campaignId: string; linkId: string }> {
     data: { id: `ds:${KEPT_DAY}:probe`, day: dayStart(KEPT_DAY), validClicks: 1 },
   });
 
-  // One click on each day, both owned by the probe campaign so cleanup can find them.
   for (const day of [CANDIDATE_DAY, KEPT_DAY]) {
     await prisma.clickLog.create({
       data: {
@@ -208,8 +185,6 @@ async function main(): Promise<void> {
   await cleanupProbe();
   await mainSetup();
 
-  // ---------------------------------------------------------------- pure checks
-  // (P1) startOfUtcDay zeroes the time component.
   const p1 = startOfUtcDay(new Date("2026-11-18T23:59:59.999Z")).toISOString();
   record(
     p1 === "2026-11-18T00:00:00.000Z",
@@ -217,9 +192,6 @@ async function main(): Promise<void> {
     `${p1}`,
   );
 
-  // (P2) cutoff is a whole-day boundary exactly retentionDays before today's UTC midnight;
-  // the boundary day itself is KEPT and one day earlier is eligible (retention is a LOWER
-  // bound). Day keys are derived from computeCutoff, not hardcoded.
   const p2BoundaryNotEligible = eligible(KEPT_DAY) === false;
   const p2EarlierEligible = eligible(CANDIDATE_DAY) === true;
   const p2DeltaCorrect =
@@ -230,7 +202,6 @@ async function main(): Promise<void> {
     `cutoff=${new Date(cutoff.cutoffMs).toISOString()} boundaryEligible=${eligible(KEPT_DAY)} earlierEligible=${eligible(CANDIDATE_DAY)}`,
   );
 
-  // (P3) old day that was never rolled up -> skippedOldDays, never a candidate.
   const p3 = planRetention({
     now: NOW,
     retentionDays: RETENTION_DAYS,
@@ -243,22 +214,18 @@ async function main(): Promise<void> {
     `skipped=${p3.skippedOldDays.join(",")} candidates=${p3.candidateDays.join(",")}`,
   );
 
-  // (P4) rolled up and overdue -> candidate.
   record(
     p3.candidateDays.includes(CANDIDATE_DAY),
     "(P4) rolled-up + overdue -> candidateDays",
     `candidates=${p3.candidateDays.join(",")}`,
   );
 
-  // (P5) rolled up but within retention -> keptDays, never deleted.
   record(
     p3.keptDays.includes(KEPT_DAY) && !p3.candidateDays.includes(KEPT_DAY),
     "(P5) rolled-up + in-window -> keptDays only",
     `kept=${p3.keptDays.join(",")}`,
   );
 
-  // ---------------------------------------------------------------- DB checks
-  // (P6) dry-run deletes nothing; DB count is unchanged.
   const clicksBefore = await getPrisma().clickLog.count();
   const dry = await runRetention({ now: NOW, retentionDays: RETENTION_DAYS, apply: false });
   const clicksAfterDry = await getPrisma().clickLog.count();
@@ -271,7 +238,6 @@ async function main(): Promise<void> {
     `deleted=${dry.deletedClicks}/${dry.deletedRejectKeys} before=${clicksBefore} after=${clicksAfterDry}`,
   );
 
-  // (P7) apply deletes the candidate day's ClickLog and keeps the in-window day's.
   const applied = await runRetention({ now: NOW, retentionDays: RETENTION_DAYS, apply: true });
   const candidateRemaining = await countClicksOnDay(CANDIDATE_DAY);
   const keptRemaining = await countClicksOnDay(KEPT_DAY);
@@ -281,7 +247,6 @@ async function main(): Promise<void> {
     `deleted=${applied.deletedClicks} candidateLeft=${candidateRemaining} keptLeft=${keptRemaining}`,
   );
 
-  // (P8) apply deletes the four candidate-day reject keys and keeps the in-window keys.
   const candidateKeysLeft = await countRejectKeysFor(CANDIDATE_DAY);
   const keptKeysLeft = await countRejectKeysFor(KEPT_DAY);
   record(
@@ -290,7 +255,6 @@ async function main(): Promise<void> {
     `candidateKeys=${candidateKeysLeft} keptKeys=${keptKeysLeft}`,
   );
 
-  // (P9) idempotent: a second apply over the same now deletes nothing.
   const second = await runRetention({ now: NOW, retentionDays: RETENTION_DAYS, apply: true });
   record(
     second.deletedClicks === 0 && second.deletedRejectKeys === 0,
@@ -298,9 +262,6 @@ async function main(): Promise<void> {
     `deleted=${second.deletedClicks}/${second.deletedRejectKeys}`,
   );
 
-  // (P10) SELF-TEST: inject a rolled-up candidate day + one click + four keys; confirm the
-  // plan detects it; apply; confirm the click/keys are gone; then global-clean and confirm
-  // ClickLog / DailyStat / Redis are back to the 0 / 0 / 0 baseline.
   const prisma = getPrisma();
   await prisma.dailyStat.create({
     data: { id: `ds:${SELF_DAY}:probe`, day: dayStart(SELF_DAY), validClicks: 1 },
@@ -339,7 +300,6 @@ async function main(): Promise<void> {
   const selfClicksLeft = await countClicksOnDay(SELF_DAY);
   const selfKeysLeft = await countRejectKeysFor(SELF_DAY);
 
-  // Global clean: every probe row/key.
   await cleanupProbe();
 
   const totalClicks = await prisma.clickLog.count();
@@ -371,11 +331,9 @@ main()
     console.log(`FAIL  gate threw  [${error instanceof Error ? error.message : String(error)}]`);
   })
   .finally(async () => {
-    // Safety net: a mid-run crash must not leave probe rows behind.
     try {
       await cleanupProbe();
     } catch {
-      // best effort; a cleanup failure is already reflected by the row checks.
     }
     await disconnectPrisma();
     await disconnectRedis();

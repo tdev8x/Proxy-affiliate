@@ -8,17 +8,6 @@ import {
   type SecurityWindow,
 } from "@/lib/admin/security";
 
-/**
- * Server Actions for the /admin/security write contract (A8c). Each action calls
- * assertAdmin("admin.write") as its FIRST statement, unwrapped — ".write" already implies
- * OWNER. Nothing else lives here: no env reads, no client imports, no Prisma. This file is an
- * auth + delegation wrapper over lib/admin/security.ts.
- *
- * assertAdmin throws "UNAUTHORIZED" on failure and that throw is deliberately NOT caught.
- * Only errors from the service layer below the gate are caught, and the caught branch returns
- * a constant Vietnamese string (never the raw error, which could leak a connection string or
- * stack).
- */
 
 const ERR_INVALID_TOKEN = "Mã gỡ chặn không hợp lệ.";
 const ERR_NOT_FOUND = "Không tìm thấy bộ đếm tương ứng.";

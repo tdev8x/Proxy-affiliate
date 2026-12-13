@@ -25,10 +25,6 @@ export function VisitorsFilterBar({ current }: VisitorsFilterBarProps) {
     params.set("days", String(next.days));
     params.set("limit", String(next.limit));
 
-    // INVARIANT: the cursor is deliberately NEVER copied into the new URL. A cursor is a
-    // (lastSeenAt, id) anchor computed under filter A; replaying it under filter B seeks
-    // into a different result set and would skip or duplicate rows. Every filter change
-    // therefore restarts from the first page.
     router.push(`/admin/visitors?${params.toString()}`);
   }
 

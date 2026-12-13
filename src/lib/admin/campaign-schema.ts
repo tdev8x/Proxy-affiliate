@@ -2,12 +2,6 @@ import { z } from "zod";
 
 import { isServedUrl } from "@/lib/rotator/url-hash";
 
-/**
- * Public slug contract shared with the /r/[slug] route: lowercase alphanumerics and
- * hyphens only, 1–64 characters. The admin writer accepts a SUBSET of this pattern (this
- * exact regex), never a superset, so an admin-created slug can never produce a public URL
- * the route would reject.
- */
 export const SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
 
 const MAX_TAGS = 32;
@@ -32,7 +26,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** null / "" / ISO-8601 string → Date | null; anything else unparsable → invalid. */
 function parseOptionalDate(input: unknown): { readonly ok: boolean; readonly value: Date | null } {
   if (input === null || input === undefined || input === "") {
     return { ok: true, value: null };
@@ -51,7 +44,6 @@ function parseOptionalDate(input: unknown): { readonly ok: boolean; readonly val
   return Number.isNaN(parsed.getTime()) ? { ok: false, value: null } : { ok: true, value: parsed };
 }
 
-/** string (comma-separated) or array of strings. Returns null when the input is unusable. */
 function coerceTags(input: unknown): readonly string[] | null {
   if (Array.isArray(input)) {
     return input.every((item) => typeof item === "string") ? (input as readonly string[]) : null;
@@ -66,7 +58,6 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
   const record = isPlainObject(raw) ? raw : {};
   const errors: Record<string, string> = {};
 
-  // --- slug ---
   const slugRaw = record.slug;
   const slugParsed = z.string().regex(SLUG_PATTERN).safeParse(slugRaw);
   let slugValue = "";
@@ -76,7 +67,6 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
     errors.slug = "Slug chỉ được chứa chữ thường, số và dấu gạch ngang, từ 1 đến 64 ký tự.";
   }
 
-  // --- name ---
   const nameRaw = record.name;
   const nameParsed = z.string().trim().min(1).max(200).safeParse(nameRaw);
   let nameValue = "";
@@ -86,7 +76,6 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
     errors.name = "Tên chiến dịch bắt buộc, từ 1 đến 200 ký tự (sau khi trim).";
   }
 
-  // --- timezone ---
   const tzRaw = record.timezone;
   let tzValue = "";
   let tzValid = false;
@@ -96,14 +85,12 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
       tzValid = true;
       tzValue = tzRaw;
     } catch {
-      // Invalid IANA zone — Intl throws.
     }
   }
   if (!tzValid) {
     errors.timezone = "Múi giờ không hợp lệ (phải là múi giờ IANA, ví dụ Asia/Ho_Chi_Minh).";
   }
 
-  // --- startAt / endAt ---
   const startRes = parseOptionalDate(record.startAt);
   const endRes = parseOptionalDate(record.endAt);
   let startAt: Date | null = null;
@@ -118,12 +105,10 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
   } else {
     endAt = endRes.value ?? null;
   }
-  // --- window ---
   if (startAt !== null && endAt !== null && !(startAt.getTime() < endAt.getTime())) {
     errors.window = "Thời gian bắt đầu phải sớm hơn thời gian kết thúc (cửa sổ không được bằng không).";
   }
 
-  // --- fallbackUrl ---
   const fbRaw = record.fallbackUrl;
   let fallbackUrl: string | null = null;
   let fbValid = true;
@@ -138,7 +123,6 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
     errors.fallbackUrl = "URL fallback phải là đường dẫn tuyệt đối http hoặc https.";
   }
 
-  // --- preferredTags ---
   const tagInput = record.preferredTags;
   const coerced = coerceTags(tagInput);
   let preferredTags: string[] = [];
@@ -167,7 +151,6 @@ export function parseCampaignInput(raw: unknown): CampaignParseResult {
     }
   }
 
-  // --- isActive ---
   const activeRaw = record.isActive;
   let isActive = true;
   if (activeRaw === undefined) {

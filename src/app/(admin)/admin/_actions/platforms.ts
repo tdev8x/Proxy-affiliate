@@ -9,17 +9,6 @@ import {
 } from "@/lib/admin/platforms";
 import type { SettingActor } from "@/lib/admin/settings";
 
-/**
- * Server Actions for the PlatformProfile WRITE contract (A6c). Each action calls
- * assertAdmin("setting.write") as its FIRST statement, unwrapped — ".write" already implies
- * OWNER. Nothing else lives here: no env reads, no client imports, no Prisma. This file is an
- * auth + delegation wrapper over lib/admin/platforms.ts.
- *
- * assertAdmin throws "UNAUTHORIZED" on failure and that throw is deliberately NOT caught.
- * Only errors from the service layer below the gate are caught, and the caught branch returns
- * a constant Vietnamese string (never the raw error, which could leak a connection string or
- * stack).
- */
 
 const ERR_PROVIDER = "Nền tảng không hợp lệ.";
 const ERR_VALUE = "Giá trị không hợp lệ.";

@@ -6,21 +6,6 @@ import { getPrisma } from "@/lib/db/prisma";
 import { writeAuditLog } from "@/lib/admin/audit";
 import type { CampaignInput } from "@/lib/admin/campaign-schema";
 
-/**
- * Testable campaign mutation layer. Every function takes the actor explicitly
- * ({ actorId, actorEmail }) so nothing here reads a cookie — the Server Actions in
- * _actions/campaigns.ts are one-liners over these, and the probe calls them directly with
- * a synthetic actor.
- *
- * There is deliberately NO deleteCampaign export. Campaign has no hard delete: an
- * AffiliateLink.campaignId is onDelete: Restrict, so removing a campaign either throws or
- * orphans its links. Deactivation (setCampaignActive) is the only removal, and a later
- * prompt must not be tempted to misuse a delete helper.
- *
- * Each write runs on the shared getPrisma() client with no transaction spanning the audit
- * call: the campaign row and the audit row are independent, and a rolled-back mutation with
- * a committed audit row would be a lie in the other direction.
- */
 
 export type CampaignActor = {
   readonly actorId: string | null;
@@ -41,7 +26,6 @@ export type CampaignRow = {
   readonly linkCount: number;
 };
 
-/** The exact key set a CampaignRow crosses the RSC boundary with. Probes assert this. */
 export const CAMPAIGN_ROW_KEYS: readonly (keyof CampaignRow)[] = [
   "id",
   "slug",
@@ -56,7 +40,6 @@ export const CAMPAIGN_ROW_KEYS: readonly (keyof CampaignRow)[] = [
   "linkCount",
 ];
 
-/** The editable field subset carried into audit before/after payloads. */
 type EditableFields = {
   slug: string;
   name: string;
@@ -85,7 +68,6 @@ function isUniqueSlugViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
-/** Explicit select — never the whole row. Only fields the list UI renders cross to RSC. */
 export async function listCampaigns(): Promise<CampaignRow[]> {
   const rows = await getPrisma().campaign.findMany({
     orderBy: { createdAt: "desc" },
@@ -171,8 +153,6 @@ export async function updateCampaign(
     return { ok: false, reason: "NOT_FOUND" };
   }
 
-  // A changed slug silently breaks every /r/<slug> link already in the wild, and there is
-  // no redirect table to absorb it. Reject BEFORE any write.
   if (input.slug !== existing.slug) {
     return { ok: false, reason: "SLUG_IMMUTABLE" };
   }

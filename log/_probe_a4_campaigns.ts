@@ -1,12 +1,3 @@
-// A4a gate — validated Campaign contract (parseCampaignInput) + mutation layer (create /
-// update / setCampaignActive) + audit trail, proven headlessly.
-//
-// Exactly 16 checks (A1–A7 pure, no DB; A8–A16 real DB). Prints TOTAL=<n> FAILURES=<n> as
-// the LAST line; EXIT != 0 ⇔ FAILURES > 0. Cleans every row it creates in finally so the
-// suite's residue stays at zero.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a4_campaigns.ts
-
 import { disconnectPrisma, getPrisma } from "@/lib/db/prisma";
 import { parseCampaignInput, type CampaignInput } from "@/lib/admin/campaign-schema";
 import { resolveActor, UNRESOLVED_ACTOR_EMAIL } from "@/lib/admin/actor";
@@ -23,7 +14,6 @@ import { cleanupProbeCampaign, ensureProbeCampaign } from "./_probe_support";
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 const SLUG_PATTERN_64 = "a".repeat(64);
@@ -66,7 +56,6 @@ function fieldsEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** A Json cell reads back as JS null for both SQL NULL and JSON null; treat only objects as objects. */
 function asObj(json: unknown): Record<string, unknown> | null {
   return typeof json === "object" && json !== null && !Array.isArray(json) ? (json as Record<string, unknown>) : null;
 }
@@ -87,7 +76,6 @@ type EditableRow = {
   isActive: boolean;
 };
 
-/** Serialized form of the editable fields (instants as ms) for byte-identity comparison. */
 type EditableSnapshot = {
   slug: string;
   name: string;
@@ -124,9 +112,7 @@ function recentAudit(
   });
 }
 
-// ================================================================== A1–A7: pure (no DB)
 
-// (A1) slug accepts demo, a, a-b-c, 64-char valid — all parse.
 {
   const slugs = ["demo", "a", "a-b-c", SLUG_PATTERN_64, "probe-1"];
   const results = slugs.map((slug) => parseCampaignInput(validRaw({ slug })));
@@ -138,7 +124,6 @@ function recentAudit(
   );
 }
 
-// (A2) slug rejects uppercase / underscore / dot / space / empty / 65 chars — errors.slug each.
 {
   const slugs = ["Demo", "de_mo", "de.mo", "de mo", "", SLUG_PATTERN_65];
   const results = slugs.map((slug) => parseCampaignInput(validRaw({ slug })));
@@ -150,7 +135,6 @@ function recentAudit(
   );
 }
 
-// (A3) name trims; rejects empty and 201 chars.
 {
   const trimmed = parseCampaignInput(validRaw({ name: "  Hello  " }));
   const empty = parseCampaignInput(validRaw({ name: "   " }));
@@ -168,7 +152,6 @@ function recentAudit(
   );
 }
 
-// (A4) timezone accepts Asia/Ho_Chi_Minh, UTC; rejects Mars/Phobos, "".
 {
   const good = parseCampaignInput(validRaw({ timezone: "Asia/Ho_Chi_Minh" }));
   const utc = parseCampaignInput(validRaw({ timezone: "UTC" }));
@@ -185,7 +168,6 @@ function recentAudit(
   );
 }
 
-// (A5) window: start<end ok; equal rejected; start only ok; end only ok; both null ok.
 {
   const inWindow = parseCampaignInput(validRaw({ startAt: START, endAt: END }));
   const equal = parseCampaignInput(validRaw({ startAt: START, endAt: new Date(START.getTime()) }));
@@ -203,7 +185,6 @@ function recentAudit(
   );
 }
 
-// (A6) fallbackUrl: null → null; https ok; javascript://evil//relative rejected.
 {
   const nulled = parseCampaignInput(validRaw({ fallbackUrl: null }));
   const https = parseCampaignInput(validRaw({ fallbackUrl: "https://x.test/a" }));
@@ -223,7 +204,6 @@ function recentAudit(
   );
 }
 
-// (A7) preferredTags: string/array, trim, drop empties, dedupe, 32 cap, no commas.
 {
   const fromString = parseCampaignInput(validRaw({ preferredTags: " a, ,b,a " }));
   const fromArray = parseCampaignInput(validRaw({ preferredTags: ["b", "a", "b"] }));
@@ -241,7 +221,6 @@ function recentAudit(
   );
 }
 
-// ================================================================== A8–A14: real DB
 
 async function main(): Promise<void> {
   const prisma = getPrisma();
@@ -251,7 +230,6 @@ async function main(): Promise<void> {
 
   const createdIds: string[] = [];
 
-  // (A8) createCampaign writes the row and one audit row: action=campaign.create, before=null, after non-null.
   {
     let a8ok = false;
     let a8m = "";
@@ -282,7 +260,6 @@ async function main(): Promise<void> {
 
   const createId: string = createdIds[0] as string;
 
-  // (A9) updateCampaign writes before and after non-null, after.name equals the new name.
   {
     let a9ok = false;
     let a9m = "";
@@ -309,7 +286,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (A10) updateCampaign with a different slug → SLUG_IMMUTABLE; row byte-identical (every editable field).
   {
     let a10ok = false;
     let a10m = "";
@@ -338,7 +314,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (A11) setCampaignActive(false) audits campaign.archive and flips only isActive.
   {
     let a11ok = false;
     let a11m = "";
@@ -373,7 +348,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (A12) duplicate slug: second create → SLUG_TAKEN, Campaign count unchanged.
   {
     let a12ok = false;
     let a12m = "";
@@ -395,7 +369,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // (A13) listCampaigns row carries _count.links for a fixture campaign and exactly the documented keys.
   {
     let a13ok = false;
     let a13m = "";
@@ -420,14 +393,12 @@ async function main(): Promise<void> {
         try {
           await cleanupProbeCampaign(fixtureId);
         } catch {
-          // best effort
         }
       }
     }
     record(a13ok, "(A13) listCampaigns linkCount + exact documented keys", a13m);
   }
 
-  // (A15) resolveActor returns the exact email snapshot for an existing AdminUser.
   {
     const email = `probe-a4a-actor-${Date.now()}-${Math.random().toString(36).slice(2)}@aff.local`;
     let fixture: { id: string; email: string } | null = null;
@@ -463,22 +434,18 @@ async function main(): Promise<void> {
         try {
           await prisma.adminUser.deleteMany({ where: { id: fixture.id } });
         } catch {
-          // best effort; residue line reports truth
         }
       }
     }
     record(a16ok, "(A16) missing AdminUser yields sentinel and preserves uid", a16m);
   }
 
-  // finally: cleanup everything this probe created, then verify residue (A14).
   try {
-    // Audit rows reference created campaign ids; delete them first, then campaigns.
     if (createdIds.length > 0) {
       await prisma.adminAuditLog.deleteMany({ where: { entityId: { in: createdIds } } });
       await prisma.campaign.deleteMany({ where: { id: { in: createdIds } } });
     }
   } catch {
-    // best effort; residue line reports truth.
   }
 
   const postCampaigns = await prisma.campaign.count();

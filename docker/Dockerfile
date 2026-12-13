@@ -17,7 +17,6 @@ RUN AFF_STANDALONE=1 DATABASE_URL=postgresql://build@localhost/build REDIS_URL=r
     VISITOR_COOKIE_SECRET="$(openssl rand -hex 32)" ADMIN_SESSION_SECRET="$(openssl rand -hex 32)" \
     npm run build
 
-# Only ship the migration CLI and bootstrap dependencies, without Next or build tools.
 FROM deps AS tools
 RUN node -e 'const pkg=require("./package.json"); const all={...pkg.dependencies,...pkg.devDependencies}; pkg.dependencies=Object.fromEntries(["prisma","@prisma/client","bcryptjs","server-only","tsx","zod"].map(k=>[k,all[k]])); delete pkg.devDependencies; require("fs").writeFileSync("package.json",JSON.stringify(pkg))' \
     && npm prune --offline --ignore-scripts --no-fund --no-audit

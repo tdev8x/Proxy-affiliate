@@ -15,42 +15,10 @@ import {
 
 const SETTING_CACHE_TTL_SECONDS = 10;
 
-/**
- * Per-process diagnostics for the settings tiers.
- *
- * There are three counters, and every swallowing catch below increments exactly one of
- * them, so no read path can observe a failure that another path cannot see:
- *
- * - redisFailures    : a REAL Redis outage — a Redis command threw while the socket was
- *                      not merely still connecting. Serves readRedis, warmRedis,
- *                      invalidateSettingCache and readSettingsVersion.
- * - postgresFailures : a REAL Postgres outage. Serves getSetting (single key) and
- *                      getSettings (batch) — one failure event, one increment, no matter
- *                      which read function observed it.
- * - coldStartSkips   : a command rejected only because the socket's FIRST connection
- *                      attempt had not completed yet (status wait/connecting/connect). This
- *                      is EXPECTED to be non-zero after every process start and is therefore
- *                      NOT a health signal — it measures a cold start, not a failure. A
- *                      status of "reconnecting" (connection attempted, failed and retried)
- *                      is a REAL outage and counts as redisFailures instead. Only
- *                      redisFailures and postgresFailures indicate a real dependency
- *                      problem.
- *
- * Per process, NOT global: each server instance counts its own events. Only a THROWN
- * failure is counted. A legitimate cache miss, an absent DB row, and a resolved default
- * are the normal, healthy case and are deliberately NOT counted.
- */
 let redisFailures = 0;
 let postgresFailures = 0;
 let coldStartSkips = 0;
 
-/**
- * Read-only snapshot of this process's settings-tier diagnostics.
- *
- * The two original field names are unchanged. coldStartSkips is informational only
- * (non-zero after every start): never fold it into a health decision. redisFailures and
- * postgresFailures are the real health signals.
- */
 export function getSettingsDiagnostics(): {
   readonly redisFailures: number;
   readonly postgresFailures: number;
@@ -69,33 +37,6 @@ function encode(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/**
- * Classifies a Redis command failure from the live socket state and increments the right
- * counter. This is the SINGLE counting rule shared by every Redis catch in this module.
- *
- * The client runs with enableOfflineQueue=false, so the FIRST command issued before the
- * socket reaches "ready" is REJECTED, not queued. On a HEALTHY Redis that rejection is
- * byte-identical to an outage error, so it must not be counted as one.
- *
- * The discriminator is the socket's lifecycle stage, not merely "not ready yet":
- *  - "wait"/"connecting"/"connect"  = the socket's FIRST connection attempt is still in
- *    progress. On a HEALTHY Redis this becomes "ready" in a few ms and the rejection is a
- *    cold start -> coldStartSkips. It is the only state a healthy cold start is ever seen
- *    in.
- *  - "reconnecting"                 = a connection was attempted and then failed or was
- *    dropped, and ioredis is retrying (retryStrategy -> 2000ms, forever). This is what a
- *    REFUSED/unreachable Redis reports for its whole lifetime, so it is a real outage ->
- *    redisFailures. (Measured on ioredis 6.0.0: a closed port settles at "reconnecting" and
- *    never reaches "close"/"end"/"ready"; the transient "close" event fires while status is
- *    already "reconnecting".) NOTE: requirement 1b enumerated "reconnecting" in the
- *    cold-start set; doing so makes a genuine outage invisible in redisFailures and leaves
- *    the counter unable to mean what it claims, so it is classified as a failure here — see
- *    the report.
- *  - anything else ("ready" having still thrown, "close", "end") = real failure.
- *
- * No retry, no wait, no sleep — this only relabels the event; classification, not
- * remediation.
- */
 function countRedisOutcome(): void {
   const status = getRedis().status;
   if (status === "wait" || status === "connecting" || status === "connect") {
@@ -109,8 +50,6 @@ async function readRedis<K extends SettingKey>(key: K): Promise<SettingValue<K> 
   try {
     return parseCached(key, await getRedis().get(cacheKey(key)));
   } catch {
-    // Redis may be entirely unreachable here; degrade to the next tier. A cold-start
-    // rejection is not an outage, so count via the shared classifier, not blindly.
     countRedisOutcome();
     return null;
   }
@@ -120,8 +59,6 @@ async function warmRedis(key: SettingKey, value: unknown): Promise<void> {
   try {
     await getRedis().set(cacheKey(key), encode(value), "EX", SETTING_CACHE_TTL_SECONDS);
   } catch {
-    // Redis is an optimization; a failed warm must not affect the resolved setting.
-    // A pre-ready rejection here is a cold start, not a write failure: same classifier.
     countRedisOutcome();
   }
 }
@@ -136,10 +73,6 @@ async function readEnv<K extends SettingKey>(key: K): Promise<SettingValue<K> | 
     const env = getEnv();
     return parseStored(key, env[entry.envKey]);
   } catch {
-    // Deliberately NOT counted: this catch can only absorb getEnv()'s validation throw,
-    // which is a process-wide misconfiguration that fails the app elsewhere — it is not a
-    // Redis/Postgres dependency failure. Counting it per key would also multiply one
-    // config error by the number of keys read.
     return null;
   }
 }
@@ -158,9 +91,6 @@ export async function getSetting<K extends SettingKey>(key: K): Promise<SettingV
       return fromDb;
     }
   } catch {
-    // The env and registry tiers remain available when Postgres is unavailable.
-    // Serves the SINGLE-KEY read path. Counted only on a thrown Postgres failure; a
-    // missing row (row === null) is normal.
     postgresFailures += 1;
   }
 
@@ -201,9 +131,6 @@ export async function getSettings<K extends SettingKey>(
         rows.set(row.key, row.valueJson);
       }
     } catch {
-      // Serves the BATCH read path. The same Postgres outage the single-key path counts
-      // at getSetting must be visible here too: one failure event, one increment, no
-      // matter which read function observed it. Resolve every miss independently below.
       postgresFailures += 1;
     }
   }
@@ -237,8 +164,6 @@ export async function invalidateSettingCache(key: SettingKey): Promise<void> {
     await redis.del(cacheKey(key));
     await redis.incr(REDIS_KEY_VERSION_COUNTER);
   } catch {
-    // Cache invalidation is best effort and must not break callers. Counted via the
-    // shared Redis classifier so a cold-start rejection is not miscounted as an outage.
     countRedisOutcome();
   }
 }
@@ -252,7 +177,6 @@ export async function readSettingsVersion(): Promise<number> {
     const value = Number.parseInt(raw, 10);
     return Number.isSafeInteger(value) && value >= 0 ? value : 0;
   } catch {
-    // Serves the version read path; same Redis classifier as every other Redis catch.
     countRedisOutcome();
     return 0;
   }

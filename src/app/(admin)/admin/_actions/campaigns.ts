@@ -10,19 +10,6 @@ import {
   type CampaignActor,
 } from "@/lib/admin/campaigns";
 
-/**
- * Server Actions for the campaign contract (A4a). Each one calls
- * assertAdmin("campaign.write") as its FIRST statement, unwrapped — ".write" already implies
- * OWNER, matching _actions/maintenance.ts. Nothing else lives here: no env reads, no client
- * imports, no Prisma. This file is an auth + validation wrapper over lib/admin/campaigns.ts.
- *
- * assertAdmin throws "UNAUTHORIZED" on failure and that throw is deliberately NOT caught —
- * an unauthenticated call must abort rather than receive a friendly error. Only errors from
- * the mutation layer below the gate are caught, and the caught branch returns a constant
- * Vietnamese string (never the raw error, which could leak a connection string or stack).
- * currentActor resolves the session uid to the AdminUser email snapshot without putting
- * email into the signed session cookie.
- */
 
 type ValidationFailure = { readonly ok: false; readonly errors: Readonly<Record<string, string>> };
 type ActionFailure = { readonly ok: false; readonly error: string };
@@ -32,11 +19,6 @@ const ERR_SLUG_IMMUTABLE = "Không thể đổi slug sau khi tạo.";
 const ERR_NOT_FOUND = "Không tìm thấy chiến dịch.";
 const ERR_SAVE = "Không lưu được chiến dịch.";
 
-/**
- * The session supplies the stable actor id; resolveActor performs the separate, narrow
- * AdminUser email lookup needed for the immutable audit snapshot. ipAddress/userAgent are
- * intentionally absent (see writeAuditLog deferral).
- */
 async function currentActor(): Promise<CampaignActor> {
   return resolveActor(await assertAdmin("campaign.write"));
 }

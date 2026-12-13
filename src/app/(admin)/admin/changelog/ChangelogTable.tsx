@@ -13,11 +13,6 @@ import { useToast } from "@/components/ui/Toast";
 import { changelogDeleteAction, changelogPublishAction } from "../_actions/changelog";
 import { ChangelogEditor } from "./ChangelogEditor";
 
-/**
- * Local row shape — declared here on purpose: this client component must NOT import
- * @/lib/admin/changelog (server-only), not even type-only, or the server module would be
- * pulled into the client graph. The page passes plain serialized rows (ISO date strings).
- */
 export interface ChangelogRowView {
   readonly id: string;
   readonly title: string;

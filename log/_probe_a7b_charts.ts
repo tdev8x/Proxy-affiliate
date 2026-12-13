@@ -1,24 +1,3 @@
-// A7b gate — Dashboard charts (BarChart P99-trimmed ceiling + FunnelChart).
-//
-// Covers: computeBarScale matrix (all-zero, insufficient, 21-sample trim, zero-exclusion),
-// computeFunnelStages (all present, missing, request 0, redirect > request), static contracts
-// for BarChart / FunnelChart / page / dashboard.ts, the DB-backed funnel window filters,
-// a self-detect comparator, and self-restore in finally.
-//
-// DB-backed: it inserts ClickLog rows with explicit cl_a7b_* ids (captured at insert time) and
-// deletes exactly those ids in the finally, restoring the census to its pre-run snapshot.
-// Timestamps are written with `to_timestamp(<epoch>) AT TIME ZONE 'UTC'` because Prisma maps
-// DateTime to `timestamp(3)` WITHOUT time zone and the session TZ is Asia/Ho_Chi_Minh: a bare
-// timestamptz would shift every row by +7h. Rows are anchored BACKWARDS from Date.now()
-// (now - k*60_000) because getDashboardFunnel filters createdAt <= now.
-//
-// This probe NEVER calls getDashboardData (it reads settings through the Redis cache and would
-// leave settings:* keys for _probe_d59_gate). It only reads DBSIZE and never writes Redis.
-//
-// Prints TOTAL=<n> FAILURES=<n> as the LAST line; EXIT != 0 <=> FAILURES > 0.
-//
-// Run: npx tsx --conditions=react-server log/_probe_a7b_charts.ts
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -30,7 +9,6 @@ import { computeBarScale, computeFunnelStages, buildDayLabels } from "@/lib/admi
 try {
   process.loadEnvFile();
 } catch {
-  // env already present
 }
 
 type PrismaClient = ReturnType<typeof getPrisma>;
@@ -59,8 +37,6 @@ function stripComments(source: string): string {
 
 const DAY_MS = 86_400_000;
 
-// Ids of every row this probe creates, captured at insert time, so finally deletes exactly its
-// own rows and nothing else.
 const probeClickIds: string[] = [];
 
 type Census = {
@@ -75,7 +51,6 @@ type Census = {
   dbsize: number;
 };
 
-// Snapshot taken before any insert; P16 compares against it (never hardcodes ClickLog === 0).
 let preCensus: Census | null = null;
 
 async function waitForRedisReady(redis: RedisClient): Promise<void> {
@@ -119,8 +94,6 @@ async function census(prisma: PrismaClient, redis: RedisClient): Promise<Census>
   return { clickLog, visitorSession, dailyStat, campaign, affiliateLink, adminAuditLog, systemSetting, platformProfile, dbsize };
 }
 
-// The funnel comparator reused by P13 and the P15 self-detect, so a fabricated expectation can
-// be shown to fail the exact same predicate that the real measurement passes.
 function funnelSevenComparator(funnel: { request: number; landingView: number; redirect: number; degraded: boolean }): boolean {
   return funnel.request === 1 && funnel.landingView === 1 && funnel.redirect === 1 && funnel.degraded === false;
 }
@@ -135,7 +108,6 @@ async function runChecks(): Promise<void> {
   const nowMs = Date.now();
   const atSec = (k: number): number => (nowMs - k * 60_000) / 1000;
 
-  // ------------------------------------------------------------------ P0: host vs database clock
   {
     let ok = false;
     let detail = "no marker";
@@ -156,7 +128,6 @@ async function runChecks(): Promise<void> {
     record(ok, "(P0) Postgres and Node clocks agree within 60s", detail);
   }
 
-  // ------------------------------------------------------------------ P1: all-zero
   {
     const scale = computeBarScale([0, 0, 0, 0, 0, 0, 0]);
     const ok =
@@ -172,7 +143,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P2: 7 non-zero => insufficient
   {
     const scale = computeBarScale([3, 1, 4, 1, 5, 9, 2]);
     const ok = scale.samples === 7 && scale.insufficientData === true && scale.ceiling === 9 && scale.overCount === 0;
@@ -183,7 +153,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P3: 21 samples trim one
   {
     const scale = computeBarScale([...Array(20).fill(10), 1000]);
     const ok =
@@ -198,7 +167,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P4: zeros excluded
   {
     const scale = computeBarScale([...Array(20).fill(10), 1000, 0, 0, 0, 0, 0]);
     const ok = scale.samples === 21 && scale.ceiling === 10 && scale.overCount === 1;
@@ -209,7 +177,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P5: funnel all present
   {
     const rows = computeFunnelStages({ request: 100, landingView: 60, redirect: 30 });
     const ok =
@@ -230,7 +197,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P6: funnel missing stages
   {
     const partial = computeFunnelStages({ request: 5 });
     const nullInput = computeFunnelStages(null);
@@ -252,7 +218,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P7: request 0 => null ratios
   {
     const rows = computeFunnelStages({ request: 0, landingView: 7, redirect: 3 });
     const ok =
@@ -266,7 +231,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P8: redirect > request flagged
   {
     const rows = computeFunnelStages({ request: 2, redirect: 5 });
     const redirectRow = rows[2];
@@ -282,7 +246,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P9: static BarChart
   {
     const source = stripComments(readSource("src/components/charts/BarChart.tsx"));
     const noUseClient = !source.includes('"use client"');
@@ -300,7 +263,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P10: static FunnelChart + purity
   {
     const funnel = stripComments(readSource("src/components/charts/FunnelChart.tsx"));
     const metrics = stripComments(readSource("src/lib/admin/chart-metrics.ts"));
@@ -318,7 +280,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P11: static page wiring
   {
     const source = stripComments(readSource("src/app/(admin)/admin/page.tsx"));
     const ok =
@@ -338,7 +299,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P12: static dashboard.ts
   {
     const source = stripComments(readSource("src/lib/admin/dashboard.ts"));
     const ok =
@@ -360,7 +320,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P13: DB funnel 1/1/1
   const requestRowId = "cl_a7b_req";
   {
     await insertClickLog(prisma, requestRowId, "REQUEST", true, atSec(1));
@@ -375,7 +334,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P14: window exclusion
   {
     await insertClickLog(prisma, "cl_a7b_invalid", "REQUEST", false, atSec(4));
     const minus8 = (nowMs - 8 * DAY_MS) / 1000;
@@ -391,7 +349,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P15: SELF-DETECT
   {
     const actual = await getDashboardFunnel(7);
     const fabricated = { ...actual, request: 999 };
@@ -406,9 +363,6 @@ async function runChecks(): Promise<void> {
     );
   }
 
-  // ------------------------------------------------------------------ P16: day labels
-  // Added by PM after review: BarChart takes optional labels, and without them the
-  // "▲ vượt ngưỡng: N (DD/MM)" footnote loses the day identifier the design requires.
   {
     const three = buildDayLabels("2026-11-20T00:00:00.000Z", 3);
     const crossMonth = buildDayLabels("2026-01-29T17:00:00.000Z", 3);
