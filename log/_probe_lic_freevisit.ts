@@ -98,7 +98,7 @@ async function runOrchestrator(): Promise<void> {
     const callAnchor = "void markFreeVisit(affiliateToken).catch(() => {})";
     const clickIdx = routeSource.indexOf("recordVisitorClick(");
     const callIdx = routeSource.indexOf(callAnchor);
-    const renderIdx = routeSource.indexOf("(l) Render the interstitial");
+    const renderIdx = routeSource.indexOf("renderInterstitial(", clickIdx);
     const ok = clickIdx !== -1 && callIdx !== -1 && renderIdx !== -1 && clickIdx < callIdx && callIdx < renderIdx;
     record(ok, "(P1) detached void markFreeVisit after recordVisitorClick, before render", `clickIdx=${clickIdx} callIdx=${callIdx} renderIdx=${renderIdx}`);
   }
