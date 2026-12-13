@@ -136,3 +136,5 @@ Trong `docker/`, gói `aff-tool-linux-amd64.tar.gz` chứa bốn image. Gói `af
 ---
 
 **[TDev Team](https://tdev.ovh)** · [Báo lỗi](https://github.com/tdev8x/Proxy-affiliate/issues) · [An toàn khi báo lỗi](SECURITY.md)
+
+<sub>Miễn phí sử dụng. Vui lòng giữ dòng ghi công TDev Team theo <a href="./LICENSE">giấy phép</a>.</sub>
